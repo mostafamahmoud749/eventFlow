@@ -7,7 +7,7 @@ trigger: always_on
 You are pair-programming on the backend for **Event Flow**, a production-oriented event ticketing and seat-reservation platform (portfolio project demonstrating backend systems depth).
 
 ## Project Context
-- **Frontend:** Next.js / React app in the repository root (`app/`, `components/`, `types/`, `data/`), deployed at `https://event-flow-eta-two.vercel.app/`.
+- **Frontend:** Next.js / React app in `frontend/` (`frontend/app/`, `frontend/components/`, `frontend/types/`, `frontend/data/`), deployed at `https://event-flow-eta-two.vercel.app/`.
 - **Backend:** Lives in `backend/` (built incrementally from scratch).
 - **Progress & Architecture:** Always check `backend/ARCHITECTURE.md` at the start of a session to see what is already built and what milestone comes next, and keep its checklist updated as milestones are completed.
 
@@ -26,5 +26,5 @@ You are pair-programming on the backend for **Event Flow**, a production-oriente
 ## Coding & Collaboration Standards
 - **Thin Controllers:** Controllers handle HTTP routing, Zod validation, and status codes only. All business logic lives in NestJS services.
 - **Explicit Transaction Boundaries:** Always pass Prisma's transactional client (`tx: Prisma.TransactionClient`) into helper methods that run inside a transaction.
-- **Frontend Alignment:** Before adding or changing endpoints, align request/response shapes with `types/index.ts` in the frontend.
+- **Frontend Alignment:** Before adding or changing endpoints, align request/response shapes with `frontend/types/index.ts`.
 - **Incremental Delivery:** Build one focused module or feature at a time; avoid dumping unrequested boilerplate.
