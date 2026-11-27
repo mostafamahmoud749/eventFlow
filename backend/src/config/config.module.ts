@@ -6,9 +6,9 @@ import { validateEnv } from './env.schema.js';
   imports: [
     NestConfigModule.forRoot({
       isGlobal: true,
-      validate: validateEnv
-    })
+      validate: validateEnv,
+    }),
   ],
-  exports: [NestConfigModule]
+  exports: [NestConfigModule],
 })
 export class ConfigModule {}
