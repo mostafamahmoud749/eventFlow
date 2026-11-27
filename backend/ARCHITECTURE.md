@@ -9,23 +9,36 @@ The Next.js frontend currently models:
 - **Seat:** `id`, `row`, `number`, `tier` (`VIP | Standard`), `price`, `status` (`available | sold | held`).
 - **SeatHold:** `eventId`, `seats`, `expiresAt`.
 - **Booking:** `id`, `eventId`, `seats`, `total`, `name`, `email`.
-- **User:** `name`, `email`, `city`, `notifications` (+ backend `passwordHash`, `role: ORGANIZER | ATTENDEE`).
+- **User:** `name`, `email`, `city`, `notifications` (+ backend `passwordHash`, `role: ATTENDEE | ORGANIZER | ADMIN`).
+
+## Database Schema (`prisma/schema.prisma`)
+- **Roles:** `ATTENDEE | ORGANIZER | ADMIN`.
+- **Catalog:** `User`, `Category`, `Venue` (address fields inlined: `street?`, `area?`, `city`, `country`), `Event` (`slug`, `doorsAt?`, `startsAt`, `endsAt?`, `rows`, `columns`, `accessible`, `status`), `TicketClass` (tiered pricing, e.g. `Standard` / `VIP`, `@@unique([eventId, name])`).
+- **Seat:** `status` (`AVAILABLE | HELD | BOOKED`), required `ticketClassId`, and `currentBookingId?` — the booking that currently owns the seat (source of truth for hold ownership; the hold deadline is read from `currentBooking.expiresAt`). `@@unique([eventId, row, number])`.
+- **Booking (= the hold):** A `PENDING` booking *is* the seat hold (no separate `SeatHold` model). Fields: `totalPrice`, `currency`, `status` (`PENDING | CONFIRMED | CANCELLED | EXPIRED`), `expiresAt`, `attendeeName`, `attendeeEmail`, `idempotencyKey` (`@@unique([userId, idempotencyKey])` as a DB-level safety net).
+- **BookingSeat:** Booking ↔ Seat mapping with `unitPrice` snapshot, `@@unique([bookingId, seatId])` (not unique on `seatId` alone so expired/cancelled bookings don't block re-booking).
+- **Payment:** `1:N` with `Booking` (allows retry after a failed card); at most one `SUCCESS` per booking enforced in-transaction (+ partial unique index in migration SQL).
+- **Ticket:** One per `BookingSeat`, unique `qrCode`, `checkedInAt?`.
+- **Refund / BookingEvent:** Refunds per payment (`RefundStatus` enum); append-only booking audit log (`BookingEventAction` enum + `metadata` JSON).
+- **IdempotencyRecord:** Primary idempotency mechanism — `@@unique([userId, key, endpoint])`, `requestHash` (detects key reuse with a different payload → 422), `status` (`PROCESSING | COMPLETED | FAILED`), cached `statusCode` + `responseBody` for replay, `expiresAt` for cleanup.
+- **Money:** All amounts are `Decimal(10, 2)`, default currency `EGP`.
+- **Delete rules:** Financial/booking relations use `onDelete: Restrict` (bookings, booking seats, payments, tickets, refunds can never be cascade-wiped). `Seat → TicketClass` uses `NoAction` so event deletion cascades cleanly.
 
 ## Core Invariants
 1. **Pessimistic Locking:** `SELECT ... FOR UPDATE` on seat rows inside `prisma.$transaction`.
 2. **Deadlock Prevention:** Sort seat IDs ascending before locking (`[...seatIds].sort()`).
-3. **Idempotency:** `Idempotency-Key` header persisted in Redis/PostgreSQL for hold and booking confirmation mutations.
+3. **Idempotency:** `Idempotency-Key` header persisted in `IdempotencyRecord` (optionally fronted by Redis) for hold creation, payment confirmation, and hold release.
 4. **Two-Phase Holds:**
-   - `AVAILABLE` → `HELD` (creates `SeatHold` with `expiresAt` + schedules delayed BullMQ expiry job).
-   - `HELD` → `SOLD` on confirmed checkout (cancels/no-ops expiry job, creates `Booking`).
-   - `HELD` → `AVAILABLE` on TTL expiry (BullMQ worker atomically releases seats and emits Socket.IO event to `event:<eventId>` room).
+   - `AVAILABLE` → `HELD`: creates a `PENDING` `Booking` with `expiresAt` (10 min), sets `Seat.currentBookingId`, and schedules a delayed BullMQ expiry job.
+   - `HELD` → `BOOKED` on successful payment: `Booking` → `CONFIRMED`, `Payment` → `SUCCESS`, `Ticket`s issued; the expiry job becomes a no-op.
+   - `HELD` → `AVAILABLE` on TTL expiry: the BullMQ worker locks the `Booking` row, verifies it is still `PENDING`, marks it `EXPIRED`, releases only seats whose `currentBookingId` matches (so stale jobs never release seats re-held by a newer booking), and emits a Socket.IO event to the `event:<eventId>` room.
 
 ## Implementation Roadmap & Status
 - [ ] **Phase 1 — Scaffolding & Infra:** NestJS app in `backend/`, strict TS, Zod validation pipe, Docker Compose (PostgreSQL + Redis), Prisma setup.
-- [ ] **Phase 2 — Database Schema & Seeding:** Prisma schema (`User`, `Event`, `Seat`, `SeatHold`, `Booking`, `IdempotencyRecord`), initial migration, and seed script mirroring `frontend/data/events.ts`.
+- [ ] **Phase 2 — Database Schema & Seeding:** Prisma schema (`User`, `Category`, `Venue`, `Event`, `TicketClass`, `Seat`, `Booking`, `BookingSeat`, `Payment`, `Ticket`, `Refund`, `BookingEvent`, `IdempotencyRecord`) ✅ drafted & validated; initial migration (+ partial unique index / CHECK constraints) and seed script mirroring `frontend/data/events.ts` still pending.
 - [ ] **Phase 3 — Auth & RBAC:** Register/login, JWT strategy, `ORGANIZER` vs. `ATTENDEE` guards, `/auth/me`.
 - [ ] **Phase 4 — Events & Seat Map API:** Public event listing/detail + seat grid, organizer event creation/publishing (auto-generating seat grid from `rows × columns`).
 - [ ] **Phase 5 — Concurrency-Safe Holds & Expiry:** `POST /holds` with sorted `SELECT ... FOR UPDATE`, `Idempotency-Key`, BullMQ delayed expiry worker, and manual hold release.
-- [ ] **Phase 6 — Checkout & Bookings:** `POST /bookings` (confirm hold → `SOLD`) with idempotency and transactional checks, user booking history.
+- [ ] **Phase 6 — Checkout & Bookings:** `POST /bookings/:id/pay` (confirm hold → `BOOKED`, issue tickets) with idempotency and transactional checks, user booking history.
 - [ ] **Phase 7 — Real-Time Seat Updates:** Socket.IO gateway with per-event rooms broadcasting `seats:updated` on hold, confirm, and expiry.
 - [ ] **Phase 8 — Verification & Portfolio Polish:** Concurrency integration tests (parallel hold race → 0 oversells, 0 deadlocks), idempotency replay tests, expiry tests, OpenAPI/Swagger docs, and backend `README.md`.
