@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 export const registerSchema = z.object({
-  email: z.email('Please enter a valid email address').trim().toLowerCase(),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.email('Please enter a valid email address')),
   name: z
     .string()
     .trim()
