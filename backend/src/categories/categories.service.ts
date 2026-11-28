@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { createCategoryDto } from './dto/create-category.dto.js';
@@ -26,7 +27,7 @@ export class CategoriesService {
 
   async createCategory(dto: createCategoryDto) {
     const { name } = dto;
-    const slug = slugify(name)
+    const slug = slugify(name);
 
     if (!slug) {
       throw new BadRequestException(
@@ -48,6 +49,21 @@ export class CategoriesService {
         error.code === 'P2002'
       )
         throw new ConflictException('Category already exists!');
+      Logger.warn(error);
+      throw error;
+    }
+  }
+
+  async deleteCategory(id: string) {
+    try {
+      await this.prisma.category.delete({ where: { id } });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException('Category not found');
+      }
       Logger.warn(error);
       throw error;
     }
