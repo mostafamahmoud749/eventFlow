@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { VenueQueryDto } from './dto/venue-query.dto.js';
 import type { CreateVenueDto } from './dto/create-venue.dto.js';
+import type { UpdateVenueDto } from './dto/update-venue.dto.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 @Injectable()
 export class VenuesService {
@@ -39,5 +41,22 @@ export class VenuesService {
 
   async createVenue(dto: CreateVenueDto) {
     return this.prisma.venue.create({ data: dto });
+  }
+
+  async updateVenue(id: string, dto: UpdateVenueDto) {
+    try {
+      return await this.prisma.venue.update({
+        where: { id },
+        data: dto,
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException('Venue not found');
+      }
+      throw error;
+    }
   }
 }

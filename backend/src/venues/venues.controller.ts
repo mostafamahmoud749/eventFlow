@@ -7,6 +7,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -17,6 +18,8 @@ import { venueQuerySchema } from './dto/venue-query.dto.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { createVenueSchema } from './dto/create-venue.dto.js';
 import type { CreateVenueDto } from './dto/create-venue.dto.js';
+import { updateVenueSchema } from './dto/update-venue.dto.js';
+import type { UpdateVenueDto } from './dto/update-venue.dto.js';
 
 @Controller('venues')
 export class VenuesController {
@@ -41,5 +44,15 @@ export class VenuesController {
     @Body(new ZodValidationPipe(createVenueSchema)) dto: CreateVenueDto,
   ) {
     return this.venuesService.createVenue(dto);
+  }
+
+  @Patch(':id')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  updateVenue(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateVenueSchema)) dto: UpdateVenueDto,
+  ) {
+    return this.venuesService.updateVenue(id, dto);
   }
 }
