@@ -61,32 +61,42 @@ export class AuthService {
     }
   }
 
-  async login(dto:LoginDto) {
-    const { email, password} = dto
-    const user = await this.prisma.user.findUnique({where:{email},select:{id:true,name:true,role:true,email:true,passwordHash:true}})
+  async login(dto: LoginDto) {
+    const { email, password } = dto;
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        email: true,
+        passwordHash: true,
+      },
+    });
 
-    if (!user) throw new UnauthorizedException('Invalid email or password')
+    if (!user) throw new UnauthorizedException('Invalid email or password');
 
-    const isValidPassword = await compare(password,user.passwordHash)
+    const isValidPassword = await compare(password, user.passwordHash);
 
-    if (!isValidPassword) throw new UnauthorizedException('Invalid email or password')
+    if (!isValidPassword)
+      throw new UnauthorizedException('Invalid email or password');
 
     const payload = {
-      sub:user.id,
+      sub: user.id,
       email,
-      role:user.role
-    }
+      role: user.role,
+    };
 
-    const token = await this.generateUserTokens(payload)
+    const token = await this.generateUserTokens(payload);
     return {
       ...token,
       user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-    },
-    }
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    };
   }
 
   private async generateUserTokens(payload: JwtPayload) {
