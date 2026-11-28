@@ -37,7 +37,7 @@ export class VenuesService {
     return venue;
   }
 
-  async postVenue(dto: CreateVenueDto) {
+  async createVenue(dto: CreateVenueDto) {
     return this.prisma.venue.create({ data: dto });
   }
 }

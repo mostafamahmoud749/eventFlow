@@ -1,5 +1,5 @@
-import { RolesGuard } from './../auth/guards/roles.guard.js';
-import { AuthGuard } from './../auth/guards/auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { AuthGuard } from '../auth/guards/auth.guard.js';
 import type { VenueQueryDto } from './dto/venue-query.dto.js';
 import {
   Body,
@@ -37,9 +37,9 @@ export class VenuesController {
   @Post()
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ADMIN')
-  postVenue(
+  createVenue(
     @Body(new ZodValidationPipe(createVenueSchema)) dto: CreateVenueDto,
   ) {
-    return this.venuesService.postVenue(dto);
+    return this.venuesService.createVenue(dto);
   }
 }
