@@ -3,7 +3,6 @@ import type { RegisterDto } from './dto/register.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
@@ -13,7 +12,8 @@ import { JwtService } from '@nestjs/jwt';
 import { JwtPayload } from './types/jwt-payload.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Env } from '../config/env.schema.js';
-import { LoginDto } from './dto/login.dto.js';
+import type { LoginDto } from './dto/login.dto.js';
+import type { RefreshDto } from './dto/refresh.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -31,9 +31,9 @@ export class AuthService {
     if (user) throw new ConflictException('Email is already registered');
 
     const hashedPassword = await hash(password, 12);
-
+    let createdUser;
     try {
-      const createdUser = await this.prisma.user.create({
+      createdUser = await this.prisma.user.create({
         data: {
           name,
           email,
@@ -48,8 +48,6 @@ export class AuthService {
           createdAt: true,
         },
       });
-
-      return createdUser;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -59,6 +57,18 @@ export class AuthService {
       }
       throw error;
     }
+
+    const payload = {
+      sub: createdUser.id,
+      email,
+      role: createdUser.role,
+    };
+    const token = await this.generateUserTokens(payload);
+
+    return {
+      ...token,
+      user: createdUser,
+    };
   }
 
   async login(dto: LoginDto) {
@@ -129,8 +139,8 @@ export class AuthService {
     return createHash('sha256').update(token).digest('hex');
   }
 
-  async refreshTokens(refreshToken: string) {
-    const tokenHash = this.hashToken(refreshToken);
+  async refreshTokens(refreshToken: RefreshDto) {
+    const tokenHash = this.hashToken(refreshToken.refreshToken);
 
     let token;
     try {
