@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { createCategoryDto } from './dto/create-category.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { slugify } from '../common/utils/slugify.js';
 
 @Injectable()
 export class CategoriesService {
@@ -25,10 +26,7 @@ export class CategoriesService {
 
   async createCategory(dto: createCategoryDto) {
     const { name } = dto;
-    const slug = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+    const slug = slugify(name)
 
     if (!slug) {
       throw new BadRequestException(
