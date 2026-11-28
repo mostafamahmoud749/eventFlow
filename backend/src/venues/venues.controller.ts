@@ -1,8 +1,22 @@
+import { RolesGuard } from './../auth/guards/roles.guard.js';
+import { AuthGuard } from './../auth/guards/auth.guard.js';
 import type { VenueQueryDto } from './dto/venue-query.dto.js';
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { VenuesService } from './venues.service.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { venueQuerySchema } from './dto/venue-query.dto.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
+import { createVenueSchema } from './dto/create-venue.dto.js';
+import type { CreateVenueDto } from './dto/create-venue.dto.js';
 
 @Controller('venues')
 export class VenuesController {
@@ -18,5 +32,14 @@ export class VenuesController {
   @Get(':id')
   getVenue(@Param('id', ParseUUIDPipe) id: string) {
     return this.venuesService.getVenue(id);
+  }
+
+  @Post()
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  postVenue(
+    @Body(new ZodValidationPipe(createVenueSchema)) dto: CreateVenueDto,
+  ) {
+    return this.venuesService.postVenue(dto);
   }
 }

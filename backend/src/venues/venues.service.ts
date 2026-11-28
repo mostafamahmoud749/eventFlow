@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { VenueQueryDto } from './dto/venue-query.dto.js';
+import type { CreateVenueDto } from './dto/create-venue.dto.js';
 
 @Injectable()
 export class VenuesService {
@@ -34,5 +35,9 @@ export class VenuesService {
       throw new NotFoundException('Venue not found');
     }
     return venue;
+  }
+
+  async postVenue(dto: CreateVenueDto) {
+    return this.prisma.venue.create({ data: dto });
   }
 }
