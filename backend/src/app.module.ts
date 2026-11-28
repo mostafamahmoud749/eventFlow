@@ -6,6 +6,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CategoriesModule } from './categories/categories.module.js';
 import { VenuesModule } from './venues/venues.module.js';
+import { EventsModule } from './events/events.module.js';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { VenuesModule } from './venues/venues.module.js';
     AuthModule,
     CategoriesModule,
     VenuesModule,
+    EventsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
