@@ -3,15 +3,17 @@ import type { RegisterDto } from './dto/register.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { hash } from 'bcrypt';
+import { compare, hash } from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
 import { JwtPayload } from './types/jwt-payload.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Env } from '../config/env.schema.js';
+import { LoginDto } from './dto/login.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -56,6 +58,34 @@ export class AuthService {
         throw new ConflictException('Email is already registered');
       }
       throw error;
+    }
+  }
+
+  async login(dto:LoginDto) {
+    const { email, password} = dto
+    const user = await this.prisma.user.findUnique({where:{email},select:{id:true,name:true,role:true,email:true,passwordHash:true}})
+
+    if (!user) throw new UnauthorizedException('Invalid email or password')
+
+    const isValidPassword = await compare(password,user.passwordHash)
+
+    if (!isValidPassword) throw new UnauthorizedException('Invalid email or password')
+
+    const payload = {
+      sub:user.id,
+      email,
+      role:user.role
+    }
+
+    const token = await this.generateUserTokens(payload)
+    return {
+      ...token,
+      user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
     }
   }
 
