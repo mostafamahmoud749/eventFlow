@@ -109,6 +109,30 @@ export class AuthService {
     };
   }
 
+  async logout(dto: RefreshDto): Promise<void> {
+    const tokenHash = this.hashToken(dto.refreshToken);
+    await this.prisma.refreshToken.deleteMany({ where: { tokenHash } });
+  }
+
+  async me(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        avatarUrl: true,
+        city: true,
+        notificationsEnabled: true,
+        createdAt: true,
+      },
+    });
+
+    if (!user) throw new UnauthorizedException('User not found');
+    return user;
+  }
+
   private async generateUserTokens(payload: JwtPayload) {
     const refreshToken = randomUUID();
     const accessToken = await this.jwtService.signAsync(payload);
