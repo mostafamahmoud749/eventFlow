@@ -34,9 +34,9 @@ The Next.js frontend currently models:
    - `HELD` → `AVAILABLE` on TTL expiry: the BullMQ worker locks the `Booking` row, verifies it is still `PENDING`, marks it `EXPIRED`, releases only seats whose `currentBookingId` matches (so stale jobs never release seats re-held by a newer booking), and emits a Socket.IO event to the `event:<eventId>` room.
 
 ## Implementation Roadmap & Status
-- [ ] **Phase 1 — Scaffolding & Infra:** NestJS app in `backend/`, strict TS, Zod validation pipe, Docker Compose (PostgreSQL + Redis), Prisma setup.
-- [ ] **Phase 2 — Database Schema & Seeding:** Prisma schema (`User`, `Category`, `Venue`, `Event`, `TicketClass`, `Seat`, `Booking`, `BookingSeat`, `Payment`, `Ticket`, `Refund`, `BookingEvent`, `IdempotencyRecord`) ✅ drafted & validated; initial migration (+ partial unique index / CHECK constraints) and seed script mirroring `frontend/data/events.ts` still pending.
-- [ ] **Phase 3 — Auth & RBAC:** Register/login, JWT strategy, `ORGANIZER` vs. `ATTENDEE` guards, `/auth/me`.
+- [x] **Phase 1 — Scaffolding & Infra:** NestJS app in `backend/`, strict TS, Zod validation pipe, Zod-validated `ConfigModule`, Docker Compose (PostgreSQL; Redis to be added in Phase 5), global `PrismaModule`.
+- [x] **Phase 2 — Database Schema & Migrations:** Prisma schema (`User`, `RefreshToken`, `Category`, `Venue`, `Event`, `TicketClass`, `Seat`, `Booking`, `BookingSeat`, `Payment`, `Ticket`, `Refund`, `BookingEvent`, `IdempotencyRecord`) + initial & refresh-token migrations applied (seed script mirroring `frontend/data/events.ts` and custom SQL partial unique index / CHECK constraints deferred until events/payments phases).
+- [x] **Phase 3 — Auth & RBAC:** `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` (atomic SHA-256 refresh token rotation), `POST /auth/logout`, `GET /auth/me`, JWT `AuthGuard`, `RolesGuard`, `@Roles()`, and `@CurrentUser()` (auth tests deferred to testing phase).
 - [ ] **Phase 4 — Events & Seat Map API:** Public event listing/detail + seat grid, organizer event creation/publishing (auto-generating seat grid from `rows × columns`).
 - [ ] **Phase 5 — Concurrency-Safe Holds & Expiry:** `POST /holds` with sorted `SELECT ... FOR UPDATE`, `Idempotency-Key`, BullMQ delayed expiry worker, and manual hold release.
 - [ ] **Phase 6 — Checkout & Bookings:** `POST /bookings/:id/pay` (confirm hold → `BOOKED`, issue tickets) with idempotency and transactional checks, user booking history.
