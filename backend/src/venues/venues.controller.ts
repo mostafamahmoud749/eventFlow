@@ -4,6 +4,7 @@ import type { VenueQueryDto } from './dto/venue-query.dto.js';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -54,5 +55,12 @@ export class VenuesController {
     @Body(new ZodValidationPipe(updateVenueSchema)) dto: UpdateVenueDto,
   ) {
     return this.venuesService.updateVenue(id, dto);
+  }
+
+  @Delete(':id')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  deleteVenue(@Param('id', ParseUUIDPipe) id: string) {
+    return this.venuesService.deleteVenue(id);
   }
 }
