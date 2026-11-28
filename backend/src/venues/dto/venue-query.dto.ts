@@ -11,6 +11,7 @@ export const venueQuerySchema = z.object({
   city: optionalFilter,
   area: optionalFilter,
   search: optionalFilter,
+  page: z.coerce.number().int().min(1).default(1),
 });
 
 export type VenueQueryDto = z.infer<typeof venueQuerySchema>;
