@@ -1,9 +1,16 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { EventsService } from './events.service.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { eventQuerySchema } from './dto/event-query.dto.js';
 import type { EventQueryDto } from './dto/event-query.dto.js';
 import { idOrSlugSchema } from './dto/id-or-slug.dto.js';
+import { AuthGuard } from '../auth/guards/auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
+import type { OrganizerEventQueryDto } from './dto/organizer-event-query.dto.js';
+import { organizerEventQuerySchema } from './dto/organizer-event-query.dto.js';
+import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import type { JwtPayload } from '../auth/types/jwt-payload.js';
 
 @Controller('events')
 export class EventsController {
@@ -14,6 +21,17 @@ export class EventsController {
     @Query(new ZodValidationPipe(eventQuerySchema)) dto: EventQueryDto,
   ) {
     return this.eventsService.getEvents(dto);
+  }
+
+  @Get('mine')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ADMIN', 'ORGANIZER')
+  getMyEvents(
+    @CurrentUser() user: JwtPayload,
+    @Query(new ZodValidationPipe(organizerEventQuerySchema))
+    dto: OrganizerEventQueryDto,
+  ) {
+    return this.eventsService.getMyEvents(user.sub, dto);
   }
 
   @Get(':idOrSlug')

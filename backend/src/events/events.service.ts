@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import type { EventQueryDto } from './dto/event-query.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import z from 'zod';
+import type { OrganizerEventQueryDto } from './dto/organizer-event-query.dto.js';
 
 @Injectable()
 export class EventsService {
@@ -17,6 +18,19 @@ export class EventsService {
       orderBy: { price: 'asc' as const },
     },
   } satisfies Prisma.EventInclude;
+
+  private buildSearchFilter(search?: string): Prisma.EventWhereInput {
+    if (!search) return {};
+
+    return {
+      OR: [
+        { title: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+        { venue: { is: { name: { contains: search, mode: 'insensitive' } } } },
+        { organizer: { name: { contains: search, mode: 'insensitive' } } },
+      ],
+    };
+  }
 
   async getEvents(dto: EventQueryDto) {
     const {
@@ -69,18 +83,7 @@ export class EventsService {
             },
           },
         }),
-        ...(search && {
-          OR: [
-            { title: { contains: search, mode: 'insensitive' } },
-            { description: { contains: search, mode: 'insensitive' } },
-            {
-              venue: {
-                is: { name: { contains: search, mode: 'insensitive' } },
-              },
-            },
-            { organizer: { name: { contains: search, mode: 'insensitive' } } },
-          ],
-        }),
+        ...this.buildSearchFilter(search),
       },
       include: this.eventInclude,
       orderBy: orderByMap[sort],
@@ -102,5 +105,16 @@ export class EventsService {
     if (!event) throw new NotFoundException('Event not found');
 
     return event;
+  }
+
+  async getMyEvents(id: string, dto: OrganizerEventQueryDto) {
+    const { status, search, page, limit } = dto;
+    return this.prisma.event.findMany({
+      where: { organizerId: id, ...this.buildSearchFilter(search), status },
+      include: this.eventInclude,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
   }
 }
