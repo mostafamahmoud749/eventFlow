@@ -4,6 +4,7 @@ import type { EventQueryDto } from './dto/event-query.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import z from 'zod';
 import type { OrganizerEventQueryDto } from './dto/organizer-event-query.dto.js';
+import type { JwtPayload } from '../auth/types/jwt-payload.js';
 
 @Injectable()
 export class EventsService {
@@ -107,14 +108,45 @@ export class EventsService {
     return event;
   }
 
-  async getMyEvents(id: string, dto: OrganizerEventQueryDto) {
+  async getMyEvents(user: JwtPayload, dto: OrganizerEventQueryDto) {
     const { status, search, page, limit } = dto;
     return this.prisma.event.findMany({
-      where: { organizerId: id, ...this.buildSearchFilter(search), status },
+      where: {
+        ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
+        ...this.buildSearchFilter(search),
+        status,
+      },
       include: this.eventInclude,
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
     });
+  }
+
+  async getMyEvent(user: JwtPayload, eventId: string) {
+    const event = await this.prisma.event.findUnique({
+      where: {
+        id: eventId,
+        ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
+      },
+      include: this.eventInclude,
+    });
+
+    if (!event) throw new NotFoundException('Event not found');
+    const seatCounts = await this.prisma.seat.groupBy({
+      by: ['status'],
+      where: { eventId: event.id },
+      _count: { _all: true },
+    });
+
+    const seatSummary = { total: 0, available: 0, held: 0, booked: 0 };
+    for (const row of seatCounts) {
+      seatSummary.total += row._count._all;
+      if (row.status === 'AVAILABLE') seatSummary.available = row._count._all;
+      if (row.status === 'HELD') seatSummary.held = row._count._all;
+      if (row.status === 'BOOKED') seatSummary.booked = row._count._all;
+    }
+
+    return { ...event, seatSummary };
   }
 }

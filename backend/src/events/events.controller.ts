@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { EventsService } from './events.service.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { eventQuerySchema } from './dto/event-query.dto.js';
@@ -23,7 +30,7 @@ export class EventsController {
     return this.eventsService.getEvents(dto);
   }
 
-  @Get('mine')
+  @Get('manage')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ADMIN', 'ORGANIZER')
   getMyEvents(
@@ -31,7 +38,17 @@ export class EventsController {
     @Query(new ZodValidationPipe(organizerEventQuerySchema))
     dto: OrganizerEventQueryDto,
   ) {
-    return this.eventsService.getMyEvents(user.sub, dto);
+    return this.eventsService.getMyEvents(user, dto);
+  }
+
+  @Get('manage/:id')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ADMIN', 'ORGANIZER')
+  getMyEvent(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) eventId: string,
+  ) {
+    return this.eventsService.getMyEvent(user, eventId);
   }
 
   @Get(':idOrSlug')
