@@ -1,15 +1,27 @@
 'use client';
 
-import { useContext, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ChevronDown, Menu, X, UserRound, Ticket, LayoutDashboard, LogOut } from 'lucide-react';
 import Logo from '@/components/common/Logo';
-import { DemoContext } from '@/components/common/DemoProvider';
+import { useAuth } from '@/components/auth/AuthProvider';
+
+function getInitials(name: string): string {
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .slice(0, 2)
+    .join('');
+
+  return initials || 'U';
+}
 
 export default function Header() {
   const pathname = usePathname();
-  const { data, setData } = useContext(DemoContext);
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const links = [
@@ -24,6 +36,13 @@ export default function Header() {
     setProfileOpen(false);
   }
 
+  async function handleSignOut() {
+    closeMenus();
+    await logout();
+  }
+
+  const firstName = user?.name.trim().split(/\s+/)[0] || user?.email || '';
+
   return (
     <header className="border-line relative z-40 border-b bg-white">
       <div className="page-container flex h-20 items-center justify-between gap-8">
@@ -33,14 +52,16 @@ export default function Header() {
             <Link
               key={link.href}
               href={link.href}
-              className={`hover:text-brand whitespace-nowrap text-sm font-medium transition-colors ${pathname.startsWith(link.href) ? 'text-brand' : 'text-muted'}`}
+              className={`hover:text-brand text-sm font-medium whitespace-nowrap transition-colors ${pathname.startsWith(link.href) ? 'text-brand' : 'text-muted'}`}
             >
               {link.label}
             </Link>
           ))}
         </nav>
         <div className="flex shrink-0 items-center gap-3">
-          {data.signedIn ? (
+          {isLoading ? (
+            <div className="bg-mint/60 hidden h-10 w-28 animate-pulse rounded-lg sm:block" />
+          ) : isAuthenticated && user ? (
             <div className="relative">
               <button
                 onClick={() => setProfileOpen(!profileOpen)}
@@ -49,15 +70,9 @@ export default function Header() {
                 className="flex min-h-11 items-center gap-2"
               >
                 <span className="bg-mint text-brand flex size-10 items-center justify-center rounded-full text-sm font-semibold">
-                  {data.user.name
-                    .split(' ')
-                    .map((part) => part[0])
-                    .slice(0, 2)
-                    .join('')}
+                  {getInitials(user.name)}
                 </span>
-                <span className="hidden text-sm font-medium lg:block">
-                  {data.user.name.split(' ')[0]}
-                </span>
+                <span className="hidden text-sm font-medium lg:block">{firstName}</span>
                 <ChevronDown className="size-4" />
               </button>
               {profileOpen && (
@@ -86,8 +101,7 @@ export default function Header() {
                     <button
                       className="hover:bg-mint flex w-full items-center gap-3 rounded-lg p-3 text-sm"
                       onClick={() => {
-                        setData((prev) => ({ ...prev, signedIn: false }));
-                        closeMenus();
+                        void handleSignOut();
                       }}
                     >
                       <LogOut className="size-4" />
@@ -139,7 +153,17 @@ export default function Header() {
           >
             My profile
           </Link>
-          {!data.signedIn && (
+          {!isLoading && isAuthenticated ? (
+            <button
+              onClick={() => {
+                void handleSignOut();
+              }}
+              className="hover:bg-mint flex w-full items-center gap-2 rounded-lg p-3 text-left font-medium"
+            >
+              <LogOut className="size-4" />
+              Sign out
+            </button>
+          ) : !isLoading ? (
             <div className="mt-3 flex gap-3">
               <Link onClick={closeMenus} href="/login" className="secondary-link flex-1">
                 Log in
@@ -148,7 +172,7 @@ export default function Header() {
                 Create account
               </Link>
             </div>
-          )}
+          ) : null}
         </nav>
       )}
     </header>
