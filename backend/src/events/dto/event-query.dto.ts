@@ -37,10 +37,6 @@ export const eventQuerySchema = z
   .object({
     search: optionalStringFilter,
     category: optionalStringFilter,
-    date: z.preprocess(
-      emptyToUndefined,
-      z.enum(['all', 'weekend', 'week', 'month']).default('all'),
-    ),
     from: optionalDateFilter,
     to: optionalDateFilter,
     maxPrice: optionalNumberFilter,

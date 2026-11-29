@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
 export const isoDateTimeSchema = z.iso
-  .datetime({ offset: true, message: 'Must be a valid ISO 8601 datetime with timezone' })
+  .datetime({
+    offset: true,
+    message: 'Must be a valid ISO 8601 datetime with timezone',
+  })
   .transform((value) => new Date(value));
 
 export const coverImageUrlSchema = z

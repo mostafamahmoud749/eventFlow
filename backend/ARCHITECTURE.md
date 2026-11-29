@@ -13,7 +13,7 @@ The Next.js frontend currently models:
 
 ## Database Schema (`prisma/schema.prisma`)
 - **Roles:** `ATTENDEE | ORGANIZER | ADMIN`.
-- **Catalog:** `User`, `RefreshToken` (`tokenHash` unique, `expiresAt`), `Category`, `Venue` (address fields inlined: `street?`, `area?`, `city`, `country`), `Event` (`slug`, `doorsAt?`, `startsAt`, `endsAt?`, `rows`, `columns`, `accessible`, `status`), `TicketClass` (tiered pricing, e.g. `Standard` / `VIP`, `@@unique([eventId, name])`).
+- **Catalog:** `User`, `RefreshToken` (`tokenHash` unique, `expiresAt`), `Category`, `Venue` (address fields inlined: `street?`, `area?`, `city`, `country`), `Event` (`slug`, `doorsAt?`, `startsAt`, `endsAt?`, `rows`, `columns`, `minPrice`, `accessible`, `status`), `TicketClass` (tiered pricing, e.g. `Standard` / `VIP`, `@@unique([eventId, name])`).
 - **Seat:** `status` (`AVAILABLE | HELD | BOOKED`), required `ticketClassId`, and `currentBookingId?` — the booking that currently owns the seat (source of truth for hold ownership; the hold deadline is read from `currentBooking.expiresAt`). `@@unique([eventId, row, number])`.
 - **Booking (= the hold):** A `PENDING` booking *is* the seat hold (no separate `SeatHold` model). Fields: `totalPrice`, `currency`, `status` (`PENDING | CONFIRMED | CANCELLED | EXPIRED`), `expiresAt`, `attendeeName`, `attendeeEmail`, `idempotencyKey` (`@@unique([userId, idempotencyKey])` as a DB-level safety net).
 - **BookingSeat:** Booking ↔ Seat mapping with `unitPrice` snapshot, `@@unique([bookingId, seatId])` (not unique on `seatId` alone so expired/cancelled bookings don't block re-booking).

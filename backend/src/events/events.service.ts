@@ -1,4 +1,90 @@
 import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { EventQueryDto } from './dto/event-query.dto.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 @Injectable()
-export class EventsService {}
+export class EventsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private readonly eventInclude = {
+    category: { select: { id: true, name: true, slug: true } },
+    venue: { select: { id: true, name: true, area: true, city: true } },
+    organizer: { select: { id: true, name: true } },
+    ticketClasses: {
+      select: { id: true, name: true, price: true },
+      orderBy: { price: 'asc' as const },
+    },
+  } satisfies Prisma.EventInclude;
+
+  async getEvents(dto: EventQueryDto) {
+    const {
+      sort,
+      page,
+      limit,
+      search,
+      category,
+      from,
+      to,
+      maxPrice,
+      city,
+      area,
+      accessible,
+    } = dto;
+
+    const orderByMap: Record<
+      EventQueryDto['sort'],
+      Prisma.EventOrderByWithRelationInput[]
+    > = {
+      recommended: [{ startsAt: 'asc' }, { createdAt: 'desc' }],
+      date: [{ startsAt: 'asc' }],
+      'price-low': [{ minPrice: 'asc' }, { startsAt: 'asc' }],
+      'price-high': [{ minPrice: 'desc' }, { startsAt: 'asc' }],
+    };
+
+    return await this.prisma.event.findMany({
+      where: {
+        status: 'PUBLISHED',
+        ...(accessible !== undefined && { accessible }),
+        ...(from || to
+          ? { startsAt: { ...(from && { gte: from }), ...(to && { lte: to }) } }
+          : {}),
+        ...(maxPrice !== undefined && { minPrice: { lte: maxPrice } }),
+        ...(category && {
+          category: {
+            is: {
+              OR: [
+                { slug: { equals: category, mode: 'insensitive' } },
+                { name: { equals: category, mode: 'insensitive' } },
+              ],
+            },
+          },
+        }),
+        ...((city || area) && {
+          venue: {
+            is: {
+              ...(city && { city: { equals: city, mode: 'insensitive' } }),
+              ...(area && { area: { equals: area, mode: 'insensitive' } }),
+            },
+          },
+        }),
+        ...(search && {
+          OR: [
+            { title: { contains: search, mode: 'insensitive' } },
+            { description: { contains: search, mode: 'insensitive' } },
+            {
+              venue: {
+                is: { name: { contains: search, mode: 'insensitive' } },
+              },
+            },
+            { organizer: { name: { contains: search, mode: 'insensitive' } } },
+          ],
+        }),
+      },
+      include: this.eventInclude,
+      orderBy: orderByMap[sort],
+      take: limit,
+      skip: (page - 1) * limit,
+    });
+  }
+}

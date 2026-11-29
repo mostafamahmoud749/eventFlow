@@ -145,6 +145,7 @@ model Event {
   endsAt        DateTime?
   rows          Int
   columns       Int
+  minPrice      Decimal     @db.Decimal(10, 2)
   accessible    Boolean     @default(false)
   status        EventStatus @default(DRAFT)
 
@@ -163,6 +164,7 @@ model Event {
   bookings      Booking[]
 
   @@index([status, startsAt])
+  @@index([status, minPrice])
   @@index([organizerId])
   @@index([categoryId])
   @@index([venueId])
