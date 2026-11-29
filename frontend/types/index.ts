@@ -41,3 +41,50 @@ export type Booking = {
   email: string;
 };
 export type SeatHold = { eventId: string; seats: Seat[]; expiresAt: number };
+
+export type Role = 'ATTENDEE' | 'ORGANIZER' | 'ADMIN';
+export type RegisterRole = 'ATTENDEE' | 'ORGANIZER';
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  avatarUrl?: string | null;
+  city?: string | null;
+  notificationsEnabled?: boolean;
+  createdAt?: string;
+};
+
+export type AuthTokens = {
+  accessToken: string;
+  refreshToken: string;
+};
+
+export type AuthResponse = AuthTokens & {
+  user: AuthUser;
+};
+
+export type LoginRequest = {
+  email: string;
+  password: string;
+};
+
+export type RegisterRequest = {
+  name: string;
+  email: string;
+  password: string;
+  role: RegisterRole;
+};
+
+export type ApiValidationIssue = {
+  path: string;
+  message: string;
+};
+
+export type ApiErrorResponse = {
+  statusCode?: number;
+  message?: string | string[];
+  error?: string;
+  errors?: ApiValidationIssue[];
+};
