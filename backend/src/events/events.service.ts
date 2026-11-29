@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { EventQueryDto } from './dto/event-query.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
+import z from 'zod';
 
 @Injectable()
 export class EventsService {
@@ -86,5 +87,20 @@ export class EventsService {
       take: limit,
       skip: (page - 1) * limit,
     });
+  }
+
+  async getEvent(idOrSlug: string) {
+    const isUuid = z.uuid().safeParse(idOrSlug).success;
+    const event = await this.prisma.event.findUnique({
+      where: {
+        ...(isUuid ? { id: idOrSlug } : { slug: idOrSlug }),
+        status: 'PUBLISHED',
+      },
+      include: this.eventInclude,
+    });
+
+    if (!event) throw new NotFoundException('Event not found');
+
+    return event;
   }
 }
