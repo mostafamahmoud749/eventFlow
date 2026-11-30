@@ -5,10 +5,14 @@ import { Prisma } from '../generated/prisma/client.js';
 import z from 'zod';
 import type { OrganizerEventQueryDto } from './dto/organizer-event-query.dto.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
+import { SeatsService } from '../seats/seats.service.js';
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly seatsService: SeatsService,
+  ) {}
 
   private readonly eventInclude = {
     category: { select: { id: true, name: true, slug: true } },
@@ -133,19 +137,8 @@ export class EventsService {
     });
 
     if (!event) throw new NotFoundException('Event not found');
-    const seatCounts = await this.prisma.seat.groupBy({
-      by: ['status'],
-      where: { eventId: event.id },
-      _count: { _all: true },
-    });
 
-    const seatSummary = { total: 0, available: 0, held: 0, booked: 0 };
-    for (const row of seatCounts) {
-      seatSummary.total += row._count._all;
-      if (row.status === 'AVAILABLE') seatSummary.available = row._count._all;
-      if (row.status === 'HELD') seatSummary.held = row._count._all;
-      if (row.status === 'BOOKED') seatSummary.booked = row._count._all;
-    }
+    const seatSummary = await this.seatsService.seatSummary(eventId);
 
     return { ...event, seatSummary };
   }
