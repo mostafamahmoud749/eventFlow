@@ -1,10 +1,38 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import z from 'zod';
+import { Prisma } from '../generated/prisma/client.js';
+import type { GenerateGridParams } from './types/generate-grid-params.js';
 
 @Injectable()
 export class SeatsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async generateGrid(
+    tx: Prisma.TransactionClient,
+    { eventId, rows, columns, vipClassId, standardClassId }: GenerateGridParams,
+  ): Promise<void> {
+    const seats: Prisma.SeatCreateManyInput[] = [];
+
+    for (let rowIndex = 0; rowIndex < rows; rowIndex++) {
+      const row = String.fromCharCode(65 + rowIndex);
+      const ticketClassId = rowIndex < 2 ? vipClassId : standardClassId;
+
+      for (let number = 1; number <= columns; number++) {
+        seats.push({ eventId, row, number, ticketClassId });
+      }
+    }
+
+    await tx.seat.createMany({ data: seats });
+  }
+
+  async regenerateGrid(
+    tx: Prisma.TransactionClient,
+    params: GenerateGridParams,
+  ): Promise<void> {
+    await tx.seat.deleteMany({ where: { eventId: params.eventId } });
+    await this.generateGrid(tx, params);
+  }
 
   async seatSummary(eventId: string) {
     const seatCounts = await this.prisma.seat.groupBy({
