@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { EventQueryDto } from './dto/event-query.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -6,6 +11,8 @@ import z from 'zod';
 import type { OrganizerEventQueryDto } from './dto/organizer-event-query.dto.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
 import { SeatsService } from '../seats/seats.service.js';
+import type { CreateEventDto } from './dto/create-event.dto.js';
+import { slugify } from '../common/utils/slugify.js';
 
 @Injectable()
 export class EventsService {
@@ -141,5 +148,89 @@ export class EventsService {
     const seatSummary = await this.seatsService.seatSummary(eventId);
 
     return { ...event, seatSummary };
+  }
+
+  async createEvent(organizerId: string, dto: CreateEventDto) {
+    const {
+      title,
+      description,
+      coverImageUrl,
+      doorsAt,
+      startsAt,
+      endsAt,
+      rows,
+      columns,
+      price,
+      vipPrice,
+      accessible,
+      categoryId,
+      venueId,
+    } = dto;
+
+    const baseSlug = slugify(title);
+    if (!baseSlug) {
+      throw new BadRequestException(
+        'Event title must contain letters or numbers',
+      );
+    }
+    const slug = `${baseSlug}-${randomBytes(3).toString('hex')}`;
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const event = await tx.event.create({
+          data: {
+            title,
+            slug,
+            description,
+            coverImageUrl,
+            doorsAt,
+            startsAt,
+            endsAt,
+            rows,
+            columns,
+            minPrice: price,
+            accessible,
+            organizerId,
+            categoryId,
+            venueId,
+          },
+        });
+
+        const eventId = event.id;
+
+        const tickets = await tx.ticketClass.createManyAndReturn({
+          data: [
+            { name: 'Standard', price, eventId },
+            { name: 'VIP', price: vipPrice, eventId },
+          ],
+        });
+
+        const { id: standardClassId } = tickets.find(
+          (tc) => tc.name === 'Standard',
+        )!;
+        const { id: vipClassId } = tickets.find((tc) => tc.name === 'VIP')!;
+
+        await this.seatsService.generateGrid(tx, {
+          eventId,
+          rows,
+          columns,
+          vipClassId,
+          standardClassId,
+        });
+
+        return tx.event.findUniqueOrThrow({
+          where: { id: eventId },
+          include: this.eventInclude,
+        });
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new BadRequestException('Invalid category or venue');
+      }
+      throw error;
+    }
   }
 }
