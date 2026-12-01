@@ -1,8 +1,10 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
   ParseUUIDPipe,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -18,6 +20,8 @@ import type { OrganizerEventQueryDto } from './dto/organizer-event-query.dto.js'
 import { organizerEventQuerySchema } from './dto/organizer-event-query.dto.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
+import type { CreateEventDto } from './dto/create-event.dto.js';
+import { createEventSchema } from './dto/create-event.dto.js';
 
 @Controller('events')
 export class EventsController {
@@ -56,5 +60,15 @@ export class EventsController {
     @Param('idOrSlug', new ZodValidationPipe(idOrSlugSchema)) idOrSlug: string,
   ) {
     return this.eventsService.getEvent(idOrSlug);
+  }
+
+  @Post()
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ORGANIZER', 'ADMIN')
+  createEvent(
+    @CurrentUser() user: JwtPayload,
+    @Body(new ZodValidationPipe(createEventSchema)) dto: CreateEventDto,
+  ) {
+    return this.eventsService.createEvent(user.sub, dto);
   }
 }
