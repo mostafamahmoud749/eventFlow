@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -13,6 +14,7 @@ import type { JwtPayload } from '../auth/types/jwt-payload.js';
 import { SeatsService } from '../seats/seats.service.js';
 import type { CreateEventDto } from './dto/create-event.dto.js';
 import { slugify } from '../common/utils/slugify.js';
+import type { UpdateEventDto } from './dto/update-event.dto.js';
 
 @Injectable()
 export class EventsService {
@@ -217,6 +219,89 @@ export class EventsService {
           vipClassId,
           standardClassId,
         });
+
+        return tx.event.findUniqueOrThrow({
+          where: { id: eventId },
+          include: this.eventInclude,
+        });
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new BadRequestException('Invalid category or venue');
+      }
+      throw error;
+    }
+  }
+
+  async updateEvent(eventId: string, user: JwtPayload, dto: UpdateEventDto) {
+    const { price, vipPrice, ...eventData } = dto;
+
+    const existingEvent = await this.prisma.event.findUnique({
+      where: {
+        id: eventId,
+        ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
+      },
+      include: { ticketClasses: true },
+    });
+
+    if (!existingEvent) throw new NotFoundException('Event Not Found');
+
+    if (existingEvent.status === 'CANCELLED')
+      throw new ConflictException('Cannot update cancelled events');
+    if (
+      existingEvent.status === 'PUBLISHED' &&
+      (eventData.rows || eventData.columns || price || vipPrice)
+    )
+      throw new ConflictException(
+        'Seating layout and ticket prices cannot be changed after publishing',
+      );
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        if (price !== undefined) {
+          await tx.ticketClass.update({
+            where: { eventId_name: { eventId, name: 'Standard' } },
+            data: { price },
+          });
+        }
+        if (vipPrice !== undefined) {
+          await tx.ticketClass.update({
+            where: { eventId_name: { eventId, name: 'VIP' } },
+            data: { price: vipPrice },
+          });
+        }
+
+        if (Object.keys(eventData).length > 0 || price !== undefined) {
+          await tx.event.update({
+            where: { id: eventId },
+            data: { ...eventData, minPrice: price },
+          });
+        }
+
+        const tickets = existingEvent?.ticketClasses;
+        if (tickets) {
+          const { id: standardClassId } = tickets.find(
+            (tc) => tc.name === 'Standard',
+          )!;
+          const { id: vipClassId } = tickets.find((tc) => tc.name === 'VIP')!;
+
+          if (
+            (eventData.rows !== undefined &&
+              eventData.rows !== existingEvent.rows) ||
+            (eventData.columns !== undefined &&
+              eventData.columns !== existingEvent.columns)
+          )
+            await this.seatsService.regenerateGrid(tx, {
+              standardClassId,
+              vipClassId,
+              eventId,
+              columns: eventData.columns ?? existingEvent.columns,
+              rows: eventData.rows ?? existingEvent.rows,
+            });
+        }
 
         return tx.event.findUniqueOrThrow({
           where: { id: eventId },
