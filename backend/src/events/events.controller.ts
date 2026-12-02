@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -22,6 +23,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
 import type { CreateEventDto } from './dto/create-event.dto.js';
 import { createEventSchema } from './dto/create-event.dto.js';
+import { updateEventSchema } from './dto/update-event.dto.js';
+import type { UpdateEventDto } from './dto/update-event.dto.js';
 
 @Controller('events')
 export class EventsController {
@@ -70,5 +73,15 @@ export class EventsController {
     @Body(new ZodValidationPipe(createEventSchema)) dto: CreateEventDto,
   ) {
     return this.eventsService.createEvent(user.sub, dto);
+  }
+
+  @Patch(':id')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ORGANIZER', 'ADMIN')
+  updateEvent(@Param('id',ParseUUIDPipe) id:string,
+    @CurrentUser() user: JwtPayload,
+    @Body(new ZodValidationPipe(updateEventSchema)) dto: UpdateEventDto,
+  ) {
+    return this.eventsService.updateEvent(id,user, dto);
   }
 }
