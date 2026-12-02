@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { VenueQueryDto } from './dto/venue-query.dto.js';
 import type { CreateVenueDto } from './dto/create-venue.dto.js';
@@ -65,13 +70,14 @@ export class VenuesService {
     try {
       await this.prisma.venue.delete({ where: { id } });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2025'
-      ) {
-        throw new NotFoundException('Venue not found');
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2025')
+          throw new NotFoundException('Venue not found');
+        if (error.code === 'P2003')
+          throw new ConflictException(
+            'Venue is used by events and cannot be deleted',
+          );
       }
-      Logger.warn(error);
       throw error;
     }
   }

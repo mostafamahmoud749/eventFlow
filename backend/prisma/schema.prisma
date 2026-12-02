@@ -157,8 +157,8 @@ model Event {
   updatedAt DateTime @updatedAt
 
   organizer     User          @relation(fields: [organizerId], references: [id], onDelete: Restrict)
-  category      Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  venue         Venue?        @relation(fields: [venueId], references: [id], onDelete: SetNull)
+  category      Category?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  venue         Venue?        @relation(fields: [venueId], references: [id], onDelete: Restrict)
   ticketClasses TicketClass[]
   seats         Seat[]
   bookings      Booking[]
