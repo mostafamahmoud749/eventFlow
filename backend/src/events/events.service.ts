@@ -257,7 +257,7 @@ export class EventsService {
           throw new ConflictException('Cannot update cancelled events');
         if (
           existingEvent.status === 'PUBLISHED' &&
-          (eventData.rows || eventData.columns || price || vipPrice)
+          (eventData.rows || eventData.columns || price !== undefined || vipPrice !== undefined)
         )
           throw new ConflictException(
             'Seating layout and ticket prices cannot be changed after publishing',
