@@ -63,7 +63,7 @@ export class VenuesService {
 
   async deleteVenue(id: string) {
     try {
-      return await this.prisma.venue.delete({ where: { id } });
+      await this.prisma.venue.delete({ where: { id } });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
