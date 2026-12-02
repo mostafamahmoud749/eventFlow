@@ -372,4 +372,22 @@ export class EventsService {
       include: this.eventInclude,
     });
   }
+
+  async deleteEvent(eventId:string,user:JwtPayload) {
+  const event = await this.prisma.event.findUnique({
+      where: {
+        id: eventId,
+        ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
+      },
+    });
+  
+  if (!event) throw new NotFoundException('Event not found');
+
+  if (event.status !== 'DRAFT')
+      throw new ConflictException('Only draft events can be deleted; cancel published events instead');
+  
+  await this.prisma.event.delete({
+      where: { id: eventId },
+    });
+  }
 }
