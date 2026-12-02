@@ -5,7 +5,6 @@ import { AppModule } from './app.module.js';
 import type { Env } from './config/env.schema.js';
 import helmet from 'helmet';
 
-
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get<ConfigService<Env, true>>(ConfigService);
@@ -19,7 +18,7 @@ async function bootstrap() {
     .filter(Boolean);
 
   app.use(helmet());
-  
+
   app.enableCors({
     origin: corsOrigins,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
