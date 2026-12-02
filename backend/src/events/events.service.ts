@@ -318,4 +318,36 @@ export class EventsService {
       throw error;
     }
   }
+
+  async publishEvent(eventId: string, user: JwtPayload) {
+    const event = await this.prisma.event.findUnique({
+      where: {
+        id: eventId,
+        ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
+      },
+    });
+
+    if (!event) throw new NotFoundException('Event not found');
+
+    if (event.status === 'PUBLISHED')
+      throw new ConflictException('Event is already published');
+    if (event.status === 'CANCELLED')
+      throw new ConflictException('Cannot publish cancelled events');
+    if (event.startsAt <= new Date()) {
+      throw new BadRequestException('Event start time must be in the future');
+    }
+    if (!event.venueId) {
+      throw new BadRequestException('Venue is required before publishing');
+    }
+    if (!event.description) {
+      throw new BadRequestException(
+        'Description is required before publishing',
+      );
+    }
+    return await this.prisma.event.update({
+      where: { id: eventId },
+      data: { status: 'PUBLISHED' },
+      include: this.eventInclude,
+    });
+  }
 }

@@ -78,10 +78,21 @@ export class EventsController {
   @Patch(':id')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ORGANIZER', 'ADMIN')
-  updateEvent(@Param('id',ParseUUIDPipe) id:string,
+  updateEvent(
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: JwtPayload,
     @Body(new ZodValidationPipe(updateEventSchema)) dto: UpdateEventDto,
   ) {
-    return this.eventsService.updateEvent(id,user, dto);
+    return this.eventsService.updateEvent(id, user, dto);
+  }
+
+  @Patch(':id/publish')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ORGANIZER', 'ADMIN')
+  publishEvent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.eventsService.publishEvent(id, user);
   }
 }
