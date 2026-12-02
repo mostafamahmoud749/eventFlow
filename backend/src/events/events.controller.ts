@@ -95,4 +95,14 @@ export class EventsController {
   ) {
     return this.eventsService.publishEvent(id, user);
   }
+
+  @Patch(':id/cancel')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ORGANIZER', 'ADMIN')
+  cancelEvent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.eventsService.cancelEvent(id, user);
+  }
 }

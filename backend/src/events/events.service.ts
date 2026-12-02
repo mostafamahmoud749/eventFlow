@@ -350,4 +350,26 @@ export class EventsService {
       include: this.eventInclude,
     });
   }
+
+  async cancelEvent(eventId:string,user:JwtPayload) {
+  const event = await this.prisma.event.findUnique({
+      where: {
+        id: eventId,
+        ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
+      },
+    });
+  
+  if (!event) throw new NotFoundException('Event not found');
+
+  if (event.status === 'CANCELLED')
+      throw new ConflictException('Event is already cancelled');
+  if (event.status === 'DRAFT')
+      throw new ConflictException('Draft events cannot be cancelled; delete them instead');
+
+  return await this.prisma.event.update({
+      where: { id: eventId },
+      data: { status: 'CANCELLED' },
+      include: this.eventInclude,
+    });
+  }
 }
