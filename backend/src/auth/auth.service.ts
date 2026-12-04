@@ -133,15 +133,22 @@ export class AuthService {
     return user;
   }
 
-  private async generateUserTokens(payload: JwtPayload) {
+  private async generateUserTokens(
+    payload: JwtPayload,
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
     const refreshToken = randomUUID();
     const accessToken = await this.jwtService.signAsync(payload);
 
-    await this.storeRefreshToken(refreshToken, payload.sub);
+    await this.storeRefreshToken(refreshToken, payload.sub, tx);
     return { refreshToken, accessToken };
   }
 
-  private async storeRefreshToken(token: string, userId: string) {
+  private async storeRefreshToken(
+    token: string,
+    userId: string,
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
     const tokenHash = this.hashToken(token);
     const ttlSeconds = this.configService.get(
       'REFRESH_TOKEN_EXPIRES_IN_SECONDS',
@@ -150,7 +157,7 @@ export class AuthService {
       },
     );
 
-    await this.prisma.refreshToken.create({
+    await tx.refreshToken.create({
       data: {
         tokenHash,
         userId,
@@ -166,34 +173,45 @@ export class AuthService {
   async refreshTokens(refreshToken: RefreshDto) {
     const tokenHash = this.hashToken(refreshToken.refreshToken);
 
-    let token;
-    try {
-      token = await this.prisma.refreshToken.delete({
-        where: { tokenHash },
-        include: {
-          user: {
-            select: { id: true, email: true, role: true },
+    const tokens = await this.prisma.$transaction(async (tx) => {
+      let token;
+      try {
+        token = await tx.refreshToken.delete({
+          where: { tokenHash },
+          include: {
+            user: {
+              select: { id: true, email: true, role: true },
+            },
           },
-        },
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2025'
-      ) {
-        throw new UnauthorizedException('Invalid refresh token');
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025'
+        ) {
+          throw new UnauthorizedException('Invalid refresh token');
+        }
+        throw error;
       }
-      throw error;
-    }
 
-    if (token.expiresAt <= new Date()) {
+      if (token.expiresAt <= new Date()) {
+        return null;
+      }
+
+      return this.generateUserTokens(
+        {
+          sub: token.user.id,
+          email: token.user.email,
+          role: token.user.role,
+        },
+        tx,
+      );
+    });
+
+    if (!tokens) {
       throw new UnauthorizedException('Refresh token expired');
     }
 
-    return this.generateUserTokens({
-      sub: token.user.id,
-      email: token.user.email,
-      role: token.user.role,
-    });
+    return tokens;
   }
 }
