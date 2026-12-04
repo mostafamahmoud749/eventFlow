@@ -257,11 +257,86 @@ export class EventsService {
           throw new ConflictException('Cannot update cancelled events');
         if (
           existingEvent.status === 'PUBLISHED' &&
-          (eventData.rows || eventData.columns || price !== undefined || vipPrice !== undefined)
-        )
+          (eventData.rows !== undefined ||
+            eventData.columns !== undefined ||
+            price !== undefined ||
+            vipPrice !== undefined)
+        ) {
           throw new ConflictException(
             'Seating layout and ticket prices cannot be changed after publishing',
           );
+        }
+
+        const nextStartsAt = eventData.startsAt ?? existingEvent.startsAt;
+        const nextDoorsAt =
+          eventData.doorsAt !== undefined
+            ? eventData.doorsAt
+            : existingEvent.doorsAt;
+        const nextEndsAt =
+          eventData.endsAt !== undefined
+            ? eventData.endsAt
+            : existingEvent.endsAt;
+
+        if (nextDoorsAt && nextDoorsAt > nextStartsAt) {
+          throw new BadRequestException(
+            'Doors open time must be on or before the event start time',
+          );
+        }
+        if (nextEndsAt && nextEndsAt <= nextStartsAt) {
+          throw new BadRequestException(
+            'End time must be after the event start time',
+          );
+        }
+
+        if (existingEvent.status === 'PUBLISHED') {
+          const nextVenueId =
+            eventData.venueId !== undefined
+              ? eventData.venueId
+              : existingEvent.venueId;
+          const nextDescription =
+            eventData.description !== undefined
+              ? eventData.description
+              : existingEvent.description;
+
+          if (eventData.startsAt !== undefined && nextStartsAt <= new Date()) {
+            throw new BadRequestException(
+              'Event start time must be in the future',
+            );
+          }
+          if (!nextVenueId) {
+            throw new BadRequestException(
+              'Venue cannot be removed from a published event',
+            );
+          }
+          if (!nextDescription) {
+            throw new BadRequestException(
+              'Description cannot be removed from a published event',
+            );
+          }
+        }
+
+        if (price !== undefined || vipPrice !== undefined) {
+          const standardTc = existingEvent.ticketClasses.find(
+            (tc) => tc.name === 'Standard',
+          );
+          const vipTc = existingEvent.ticketClasses.find(
+            (tc) => tc.name === 'VIP',
+          );
+          const nextPrice =
+            price ?? (standardTc ? Number(standardTc.price) : undefined);
+          const nextVipPrice =
+            vipPrice ?? (vipTc ? Number(vipTc.price) : undefined);
+
+          if (
+            nextPrice !== undefined &&
+            nextVipPrice !== undefined &&
+            nextVipPrice < nextPrice
+          ) {
+            throw new BadRequestException(
+              'VIP price must be greater than or equal to Standard price',
+            );
+          }
+        }
 
         if (price !== undefined) {
           await tx.ticketClass.update({
@@ -279,7 +354,10 @@ export class EventsService {
         if (Object.keys(eventData).length > 0 || price !== undefined) {
           await tx.event.update({
             where: { id: eventId },
-            data: { ...eventData, minPrice: price },
+            data: {
+              ...eventData,
+              ...(price !== undefined && { minPrice: price }),
+            },
           });
         }
 
