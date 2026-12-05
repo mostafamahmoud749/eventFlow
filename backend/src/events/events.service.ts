@@ -16,6 +16,20 @@ import type { CreateEventDto } from './dto/create-event.dto.js';
 import { slugify } from '../common/utils/slugify.js';
 import type { UpdateEventDto } from './dto/update-event.dto.js';
 
+const EVENT_INCLUDE = {
+  category: { select: { id: true, name: true, slug: true } },
+  venue: { select: { id: true, name: true, area: true, city: true } },
+  organizer: { select: { id: true, name: true } },
+  ticketClasses: {
+    select: { id: true, name: true, price: true },
+    orderBy: { price: 'asc' as const },
+  },
+} satisfies Prisma.EventInclude;
+
+type EventWithRelations = Prisma.EventGetPayload<{
+  include: typeof EVENT_INCLUDE;
+}>;
+
 @Injectable()
 export class EventsService {
   constructor(
@@ -23,15 +37,16 @@ export class EventsService {
     private readonly seatsService: SeatsService,
   ) {}
 
-  private readonly eventInclude = {
-    category: { select: { id: true, name: true, slug: true } },
-    venue: { select: { id: true, name: true, area: true, city: true } },
-    organizer: { select: { id: true, name: true } },
-    ticketClasses: {
-      select: { id: true, name: true, price: true },
-      orderBy: { price: 'asc' as const },
-    },
-  } satisfies Prisma.EventInclude;
+  private serializeEvent(event: EventWithRelations) {
+    return {
+      ...event,
+      minPrice: Number(event.minPrice),
+      ticketClasses: event.ticketClasses.map((tc) => ({
+        ...tc,
+        price: Number(tc.price),
+      })),
+    };
+  }
 
   private buildSearchFilter(search?: string): Prisma.EventWhereInput {
     if (!search) return {};
@@ -92,7 +107,7 @@ export class EventsService {
       'price-high': [{ minPrice: 'desc' }, { startsAt: 'asc' }],
     };
 
-    return await this.prisma.event.findMany({
+    const events = await this.prisma.event.findMany({
       where: {
         status: 'PUBLISHED',
         ...(accessible !== undefined && { accessible }),
@@ -120,11 +135,13 @@ export class EventsService {
         }),
         ...this.buildSearchFilter(search),
       },
-      include: this.eventInclude,
+      include: EVENT_INCLUDE,
       orderBy: orderByMap[sort],
       take: limit,
       skip: (page - 1) * limit,
     });
+
+    return events.map((event) => this.serializeEvent(event));
   }
 
   async getEvent(idOrSlug: string) {
@@ -134,27 +151,29 @@ export class EventsService {
         ...(isUuid ? { id: idOrSlug } : { slug: idOrSlug }),
         status: 'PUBLISHED',
       },
-      include: this.eventInclude,
+      include: EVENT_INCLUDE,
     });
 
     if (!event) throw new NotFoundException('Event not found');
 
-    return event;
+    return this.serializeEvent(event);
   }
 
   async getMyEvents(user: JwtPayload, dto: OrganizerEventQueryDto) {
     const { status, search, page, limit } = dto;
-    return this.prisma.event.findMany({
+    const events = await this.prisma.event.findMany({
       where: {
         ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
         ...this.buildSearchFilter(search),
         status,
       },
-      include: this.eventInclude,
+      include: EVENT_INCLUDE,
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
     });
+
+    return events.map((event) => this.serializeEvent(event));
   }
 
   async getMyEvent(user: JwtPayload, eventId: string) {
@@ -163,14 +182,14 @@ export class EventsService {
         id: eventId,
         ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
       },
-      include: this.eventInclude,
+      include: EVENT_INCLUDE,
     });
 
     if (!event) throw new NotFoundException('Event not found');
 
     const seatSummary = await this.seatsService.seatSummary(eventId);
 
-    return { ...event, seatSummary };
+    return { ...this.serializeEvent(event), seatSummary };
   }
 
   async createEvent(organizerId: string, dto: CreateEventDto) {
@@ -241,10 +260,12 @@ export class EventsService {
           standardClassId,
         });
 
-        return tx.event.findUniqueOrThrow({
+        const saved = await tx.event.findUniqueOrThrow({
           where: { id: eventId },
-          include: this.eventInclude,
+          include: EVENT_INCLUDE,
         });
+
+        return this.serializeEvent(saved);
       });
     } catch (error) {
       if (
@@ -399,10 +420,12 @@ export class EventsService {
             });
         }
 
-        return tx.event.findUniqueOrThrow({
+        const saved = await tx.event.findUniqueOrThrow({
           where: { id: eventId },
-          include: this.eventInclude,
+          include: EVENT_INCLUDE,
         });
+
+        return this.serializeEvent(saved);
       });
     } catch (error) {
       if (
@@ -438,11 +461,13 @@ export class EventsService {
           'Description is required before publishing',
         );
       }
-      return await tx.event.update({
+      const published = await tx.event.update({
         where: { id: eventId },
         data: { status: 'PUBLISHED' },
-        include: this.eventInclude,
+        include: EVENT_INCLUDE,
       });
+
+      return this.serializeEvent(published);
     });
   }
 
@@ -461,11 +486,13 @@ export class EventsService {
           'Draft events cannot be cancelled; delete them instead',
         );
 
-      return await tx.event.update({
+      const cancelled = await tx.event.update({
         where: { id: eventId },
         data: { status: 'CANCELLED' },
-        include: this.eventInclude,
+        include: EVENT_INCLUDE,
       });
+
+      return this.serializeEvent(cancelled);
     });
   }
 

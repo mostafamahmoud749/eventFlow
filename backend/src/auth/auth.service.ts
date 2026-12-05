@@ -23,10 +23,24 @@ export class AuthService {
     private readonly configService: ConfigService<Env, true>,
   ) {}
 
+  private readonly authUserSelect = {
+    id: true,
+    email: true,
+    name: true,
+    role: true,
+    avatarUrl: true,
+    city: true,
+    notificationsEnabled: true,
+    createdAt: true,
+  } satisfies Prisma.UserSelect;
+
   async register(dto: RegisterDto) {
     const { name, email, password, role } = dto;
 
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
 
     if (user) throw new ConflictException('Email is already registered');
 
@@ -40,13 +54,7 @@ export class AuthService {
           passwordHash: hashedPassword,
           role,
         },
-        select: {
-          id: true,
-          email: true,
-          name: true,
-          role: true,
-          createdAt: true,
-        },
+        select: this.authUserSelect,
       });
     } catch (error) {
       if (
@@ -76,10 +84,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { email },
       select: {
-        id: true,
-        name: true,
-        role: true,
-        email: true,
+        ...this.authUserSelect,
         passwordHash: true,
       },
     });
@@ -98,14 +103,11 @@ export class AuthService {
     };
 
     const token = await this.generateUserTokens(payload);
+    const { passwordHash: _passwordHash, ...safeUser } = user;
+
     return {
       ...token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
+      user: safeUser,
     };
   }
 
@@ -117,16 +119,7 @@ export class AuthService {
   async me(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        avatarUrl: true,
-        city: true,
-        notificationsEnabled: true,
-        createdAt: true,
-      },
+      select: this.authUserSelect,
     });
 
     if (!user) throw new UnauthorizedException('User not found');
