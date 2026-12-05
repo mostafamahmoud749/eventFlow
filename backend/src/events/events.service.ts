@@ -46,6 +46,27 @@ export class EventsService {
     };
   }
 
+  private async lockOwnedEvent(
+    tx: Prisma.TransactionClient,
+    eventId: string,
+    user: JwtPayload,
+  ): Promise<void> {
+    const rows =
+      user.role === 'ADMIN'
+        ? await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM "Event" WHERE id = ${eventId} FOR UPDATE
+          `
+        : await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM "Event"
+            WHERE id = ${eventId} AND "organizerId" = ${user.sub}
+            FOR UPDATE
+          `;
+
+    if (rows.length === 0) {
+      throw new NotFoundException('Event not found');
+    }
+  }
+
   async getEvents(dto: EventQueryDto) {
     const {
       sort,
@@ -241,17 +262,12 @@ export class EventsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR UPDATE`;
+        await this.lockOwnedEvent(tx, eventId, user);
 
-        const existingEvent = await tx.event.findUnique({
-          where: {
-            id: eventId,
-            ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
-          },
+        const existingEvent = await tx.event.findUniqueOrThrow({
+          where: { id: eventId },
           include: { ticketClasses: true },
         });
-
-        if (!existingEvent) throw new NotFoundException('Event Not Found');
 
         if (existingEvent.status === 'CANCELLED')
           throw new ConflictException('Cannot update cancelled events');
@@ -401,16 +417,11 @@ export class EventsService {
 
   async publishEvent(eventId: string, user: JwtPayload) {
     return await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR UPDATE`;
+      await this.lockOwnedEvent(tx, eventId, user);
 
-      const event = await tx.event.findUnique({
-        where: {
-          id: eventId,
-          ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
-        },
+      const event = await tx.event.findUniqueOrThrow({
+        where: { id: eventId },
       });
-
-      if (!event) throw new NotFoundException('Event not found');
 
       if (event.status === 'PUBLISHED')
         throw new ConflictException('Event is already published');
@@ -437,16 +448,11 @@ export class EventsService {
 
   async cancelEvent(eventId: string, user: JwtPayload) {
     return await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR UPDATE`;
+      await this.lockOwnedEvent(tx, eventId, user);
 
-      const event = await tx.event.findUnique({
-        where: {
-          id: eventId,
-          ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
-        },
+      const event = await tx.event.findUniqueOrThrow({
+        where: { id: eventId },
       });
-
-      if (!event) throw new NotFoundException('Event not found');
 
       if (event.status === 'CANCELLED')
         throw new ConflictException('Event is already cancelled');
@@ -465,16 +471,11 @@ export class EventsService {
 
   async deleteEvent(eventId: string, user: JwtPayload) {
     await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR UPDATE`;
+      await this.lockOwnedEvent(tx, eventId, user);
 
-      const event = await tx.event.findUnique({
-        where: {
-          id: eventId,
-          ...(user.role !== 'ADMIN' && { organizerId: user.sub }),
-        },
+      const event = await tx.event.findUniqueOrThrow({
+        where: { id: eventId },
       });
-
-      if (!event) throw new NotFoundException('Event not found');
 
       if (event.status !== 'DRAFT')
         throw new ConflictException(
