@@ -4,7 +4,8 @@ import { useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Check, Clock3, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import Seat from '@/components/seats/Seat';
-import type { Seat as SeatType } from '@/types';
+// TODO: Migrate to backend Seat type in Step 3
+import type { LegacySeat as SeatType } from '@/types/legacy-demo';
 import { formatPrice } from '@/lib/format';
 
 type SeatGridProps = {

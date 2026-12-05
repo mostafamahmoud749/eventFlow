@@ -12,7 +12,8 @@ import BookingSummary from '@/components/seats/BookingSummary';
 import { createSeats, getTotals } from '@/lib/seats';
 import { getAllEvents, getEventHref } from '@/lib/events';
 import { formatDate, formatPrice } from '@/lib/format';
-import type { Seat } from '@/types';
+// TODO: Migrate to backend Seat type in Step 3
+import type { LegacySeat as Seat } from '@/types/legacy-demo';
 
 type SeatSelectionProps = { id: string };
 

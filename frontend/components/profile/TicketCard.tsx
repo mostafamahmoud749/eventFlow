@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import Image from 'next/image';
 import { CalendarDays, MapPin, Ticket, ChevronDown, Download } from 'lucide-react';
-import type { Booking, Event } from '@/types';
+// TODO: Fix in Phase 5/6 when bookings & tickets migrate to backend types
+import type { LegacyBooking as Booking, LegacyEvent as Event } from '@/types/legacy-demo';
 import Button from '@/components/common/Button';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 

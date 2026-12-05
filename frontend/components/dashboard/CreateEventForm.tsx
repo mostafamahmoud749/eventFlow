@@ -18,7 +18,8 @@ import Button from '@/components/common/Button';
 import CategoryBadge from '@/components/events/CategoryBadge';
 import EventFormFields from '@/components/dashboard/EventFormFields';
 import { formatDate, formatPrice } from '@/lib/format';
-import type { Event } from '@/types';
+// TODO: Migrate to backend Event & CreateEventRequest types in Step 4
+import type { LegacyEvent as Event } from '@/types/legacy-demo';
 
 const steps = ['Details', 'Date & venue', 'Seating', 'Review'];
 

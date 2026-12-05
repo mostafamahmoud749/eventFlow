@@ -1,5 +1,6 @@
 import { Music2, CircleDot, Palette, Drama, Layers } from 'lucide-react';
-import type { Category } from '@/types';
+// TODO: Migrate to backend Category type in Step 2
+import type { LegacyCategory as Category } from '@/types/legacy-demo';
 
 export const categoryIcons = {
   Music: Music2,

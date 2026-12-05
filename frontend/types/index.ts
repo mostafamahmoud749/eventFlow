@@ -1,37 +1,166 @@
-export type Category = 'Music' | 'Sports' | 'Arts' | 'Theatre' | 'Workshops';
+// ---------------------------------------------------------------------------
+// Phase 4: Catalog, Events & Seat Map (matches backend API contract)
+// ---------------------------------------------------------------------------
+
+export type EventStatus = 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
+
+export type SeatStatus = 'AVAILABLE' | 'HELD' | 'BOOKED';
+
+export type EventSort = 'recommended' | 'date' | 'price-low' | 'price-high';
+
+export type Category = {
+  id: string;
+  name: string;
+  slug: string;
+};
+
+export type Venue = {
+  id: string;
+  name: string;
+  capacity: number | null;
+  street: string | null;
+  area: string | null;
+  city: string;
+  country: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EventVenue = Pick<Venue, 'id' | 'name' | 'area' | 'city'>;
+
+export type EventOrganizer = {
+  id: string;
+  name: string;
+};
+
+export type TicketClass = {
+  id: string;
+  name: string;
+  price: number;
+};
+
+export type SeatSummary = {
+  total: number;
+  available: number;
+  held: number;
+  booked: number;
+};
 
 export type Event = {
   id: string;
   title: string;
-  description: string;
-  category: Category;
-  date: string;
-  doors: string;
-  time: string;
-  endTime: string;
-  venue: string;
-  area: string;
-  city: string;
-  image: string;
-  organizer: string;
-  price: number;
-  vipPrice: number;
+  slug: string;
+  description: string | null;
+  coverImageUrl: string | null;
+  doorsAt: string | null;
+  startsAt: string;
+  endsAt: string | null;
   rows: number;
   columns: number;
-  status: 'Published' | 'Draft';
+  minPrice: number;
   accessible: boolean;
+  status: EventStatus;
+  organizerId: string;
+  categoryId: string | null;
+  venueId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  category: Category | null;
+  venue: EventVenue | null;
+  organizer: EventOrganizer;
+  ticketClasses: TicketClass[];
+};
+
+export type OrganizerEventDetail = Event & {
+  seatSummary: SeatSummary;
 };
 
 export type Seat = {
   id: string;
   row: string;
   number: number;
-  tier: 'VIP' | 'Standard';
+  label: string;
+  ticketClassId: string;
+  tier: string;
   price: number;
-  status: 'available' | 'sold' | 'held';
+  status: SeatStatus;
 };
 
+export type EventSeatsResponse = {
+  eventId: string;
+  rows: number;
+  columns: number;
+  seatSummary: SeatSummary;
+  ticketClasses: TicketClass[];
+  seats: Seat[];
+};
+
+export type EventQueryParams = {
+  search?: string;
+  category?: string;
+  from?: string;
+  to?: string;
+  maxPrice?: number;
+  city?: string;
+  area?: string;
+  accessible?: boolean;
+  sort?: EventSort;
+  page?: number;
+  limit?: number;
+};
+
+export type OrganizerEventQueryParams = {
+  status?: EventStatus;
+  search?: string;
+  page?: number;
+  limit?: number;
+};
+
+export type CreateEventRequest = {
+  title: string;
+  description?: string;
+  coverImageUrl?: string;
+  doorsAt?: string;
+  startsAt: string;
+  endsAt?: string;
+  rows: number;
+  columns: number;
+  price: number;
+  vipPrice: number;
+  accessible?: boolean;
+  categoryId?: string;
+  venueId?: string;
+};
+
+export type UpdateEventRequest = {
+  title?: string;
+  description?: string | null;
+  coverImageUrl?: string | null;
+  doorsAt?: string | null;
+  startsAt?: string;
+  endsAt?: string | null;
+  rows?: number;
+  columns?: number;
+  price?: number;
+  vipPrice?: number;
+  accessible?: boolean;
+  categoryId?: string | null;
+  venueId?: string | null;
+};
+
+export type VenueQueryParams = {
+  city?: string;
+  area?: string;
+  search?: string;
+  page?: number;
+};
+
+// ---------------------------------------------------------------------------
+// Phase 5/6 Demo Types (to be replaced when Holds & Bookings APIs integrate)
+// ---------------------------------------------------------------------------
+
 export type User = { name: string; email: string; city: string; notifications: boolean };
+
 export type Booking = {
   id: string;
   eventId: string;
@@ -40,7 +169,12 @@ export type Booking = {
   name: string;
   email: string;
 };
+
 export type SeatHold = { eventId: string; seats: Seat[]; expiresAt: number };
+
+// ---------------------------------------------------------------------------
+// Phase 3: Auth & API Error Types
+// ---------------------------------------------------------------------------
 
 export type Role = 'ATTENDEE' | 'ORGANIZER' | 'ADMIN';
 export type RegisterRole = 'ATTENDEE' | 'ORGANIZER';

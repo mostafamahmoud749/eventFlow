@@ -2,7 +2,13 @@
 
 import { createContext, useEffect, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
-import type { Booking, Event, SeatHold, User } from '@/types';
+import type { User } from '@/types';
+// TODO: Fix in Phase 5/6 when holds & bookings migrate to backend types
+import type {
+  LegacyBooking as Booking,
+  LegacyEvent as Event,
+  LegacySeatHold as SeatHold,
+} from '@/types/legacy-demo';
 import { events } from '@/data/events';
 import { createSeats, getTotals } from '@/lib/seats';
 

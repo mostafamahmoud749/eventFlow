@@ -4,7 +4,8 @@ import { CheckCircle2, ImagePlus, Info, Users } from 'lucide-react';
 import Input from '@/components/common/Input';
 import { categories } from '@/data/events';
 import { formatDate, formatPrice } from '@/lib/format';
-import type { Category, Event } from '@/types';
+// TODO: Migrate to backend Category & Event types in Step 4
+import type { LegacyCategory as Category, LegacyEvent as Event } from '@/types/legacy-demo';
 
 type EventFormFieldsProps = {
   step: number;

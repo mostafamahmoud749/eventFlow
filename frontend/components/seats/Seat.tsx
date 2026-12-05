@@ -1,5 +1,6 @@
 import { Check, Clock3, X } from 'lucide-react';
-import type { Seat as SeatType } from '@/types';
+// TODO: Migrate to backend Seat type in Step 3
+import type { LegacySeat as SeatType } from '@/types/legacy-demo';
 import { formatPrice } from '@/lib/format';
 
 type SeatProps = {

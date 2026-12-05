@@ -2,7 +2,8 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import type { Event } from '@/types';
+// TODO: Migrate to backend Event type in Step 4
+import type { LegacyEvent as Event } from '@/types/legacy-demo';
 import { ArrowUpRight, CalendarDays, MapPin } from 'lucide-react';
 import { formatDate, formatPrice } from '@/lib/format';
 

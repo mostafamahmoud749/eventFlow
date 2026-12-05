@@ -1,4 +1,5 @@
-import type { Category, Event } from '@/types';
+// TODO: Remove legacy demo data after Steps 2–4 & Phase 5/6 migration
+import type { LegacyCategory as Category, LegacyEvent as Event } from '@/types/legacy-demo';
 
 export const categories: Category[] = ['Music', 'Sports', 'Arts', 'Theatre', 'Workshops'];
 

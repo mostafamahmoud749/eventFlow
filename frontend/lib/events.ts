@@ -1,5 +1,6 @@
 import { events } from '@/data/events';
-import type { Event } from '@/types';
+// TODO: Replace with backend Event helpers in Step 2
+import type { LegacyEvent as Event } from '@/types/legacy-demo';
 
 export function getAllEvents(localEvents: Event[]) {
   return [

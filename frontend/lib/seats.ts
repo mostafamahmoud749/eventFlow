@@ -1,4 +1,5 @@
-import type { Event, Seat } from '@/types';
+// TODO: Replace with backend Seat helpers in Step 3
+import type { LegacyEvent as Event, LegacySeat as Seat } from '@/types/legacy-demo';
 
 export function createSeats(event: Event): Seat[] {
   const seats: Seat[] = [];

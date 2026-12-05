@@ -1,5 +1,6 @@
 import EventCard from '@/components/events/EventCard';
-import type { Event } from '@/types';
+// TODO: Migrate to backend Event type in Step 2
+import type { LegacyEvent as Event } from '@/types/legacy-demo';
 
 type EventGridProps = { events: Event[] };
 

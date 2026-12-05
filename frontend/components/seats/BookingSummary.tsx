@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import { X, MapPin, CalendarDays } from 'lucide-react';
-import type { Event, Seat } from '@/types';
+// TODO: Migrate to backend Event & Seat types in Step 3 / Phase 5–6
+import type { LegacyEvent as Event, LegacySeat as Seat } from '@/types/legacy-demo';
 import { formatDate, formatPrice } from '@/lib/format';
 import { getTotals } from '@/lib/seats';
 
