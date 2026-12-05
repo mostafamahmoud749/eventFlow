@@ -215,7 +215,7 @@ export class EventsService {
         'Event title must contain letters or numbers',
       );
     }
-    const slug = `${baseSlug}-${randomBytes(3).toString('hex')}`;
+    const slug = `${baseSlug}-${randomBytes(6).toString('hex')}`;
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -268,11 +268,15 @@ export class EventsService {
         return this.serializeEvent(saved);
       });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2003'
-      ) {
-        throw new BadRequestException('Invalid category or venue');
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2003') {
+          throw new BadRequestException('Invalid category or venue');
+        }
+        if (error.code === 'P2002') {
+          throw new ConflictException(
+            'An event with this slug already exists; please try again',
+          );
+        }
       }
       throw error;
     }
@@ -359,6 +363,16 @@ export class EventsService {
           const vipTc = existingEvent.ticketClasses.find(
             (tc) => tc.name === 'VIP',
           );
+
+          if (
+            (price !== undefined && !standardTc) ||
+            (vipPrice !== undefined && !vipTc)
+          ) {
+            throw new ConflictException(
+              'Event is missing default ticket classes',
+            );
+          }
+
           const nextPrice =
             price ?? (standardTc ? Number(standardTc.price) : undefined);
           const nextVipPrice =
@@ -398,26 +412,32 @@ export class EventsService {
           });
         }
 
-        const tickets = existingEvent?.ticketClasses;
-        if (tickets) {
-          const { id: standardClassId } = tickets.find(
-            (tc) => tc.name === 'Standard',
-          )!;
-          const { id: vipClassId } = tickets.find((tc) => tc.name === 'VIP')!;
+        const gridChanged =
+          (eventData.rows !== undefined &&
+            eventData.rows !== existingEvent.rows) ||
+          (eventData.columns !== undefined &&
+            eventData.columns !== existingEvent.columns);
 
-          if (
-            (eventData.rows !== undefined &&
-              eventData.rows !== existingEvent.rows) ||
-            (eventData.columns !== undefined &&
-              eventData.columns !== existingEvent.columns)
-          )
-            await this.seatsService.regenerateGrid(tx, {
-              standardClassId,
-              vipClassId,
-              eventId,
-              columns: eventData.columns ?? existingEvent.columns,
-              rows: eventData.rows ?? existingEvent.rows,
-            });
+        if (gridChanged) {
+          const standardTc = existingEvent.ticketClasses.find(
+            (tc) => tc.name === 'Standard',
+          );
+          const vipTc = existingEvent.ticketClasses.find(
+            (tc) => tc.name === 'VIP',
+          );
+          if (!standardTc || !vipTc) {
+            throw new ConflictException(
+              'Event is missing default ticket classes',
+            );
+          }
+
+          await this.seatsService.regenerateGrid(tx, {
+            standardClassId: standardTc.id,
+            vipClassId: vipTc.id,
+            eventId,
+            columns: eventData.columns ?? existingEvent.columns,
+            rows: eventData.rows ?? existingEvent.rows,
+          });
         }
 
         const saved = await tx.event.findUniqueOrThrow({
