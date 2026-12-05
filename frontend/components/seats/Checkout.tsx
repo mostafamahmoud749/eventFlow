@@ -180,7 +180,31 @@ export default function Checkout({ id }: CheckoutProps) {
           )}
         </form>
         <aside className="border-line rounded-xl border bg-white p-6 lg:sticky lg:top-6">
-          <BookingSummary event={event} seats={hold.seats} />
+          {/* TODO: Fix in Phase 5/6 when Checkout uses backend Event & Seat types */}
+          <BookingSummary
+            event={{
+              title: event.title,
+              startsAt: event.date,
+              coverImageUrl: event.image,
+              category: {
+                id: event.category,
+                name: event.category,
+                slug: event.category.toLowerCase(),
+              },
+              venue: { id: event.venue, name: event.venue, area: event.area, city: event.city },
+            }}
+            seats={hold.seats.map((seat) => ({
+              id: seat.id,
+              row: seat.row,
+              number: seat.number,
+              label: `${seat.row}${seat.number}`,
+              ticketClassId: seat.tier,
+              tier: seat.tier,
+              price: seat.price,
+              status:
+                seat.status === 'sold' ? 'BOOKED' : seat.status === 'held' ? 'HELD' : 'AVAILABLE',
+            }))}
+          />
           <Button form="checkout-form" type="submit" disabled={submitting} className="mt-6 w-full">
             {submitting ? 'Creating ticket…' : 'Confirm demo booking'}
             <ArrowRight className="size-4" />

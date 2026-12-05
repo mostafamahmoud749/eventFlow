@@ -1,57 +1,154 @@
 'use client';
 
-import { useContext, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, Info, CalendarDays, MapPin } from 'lucide-react';
-import { DemoContext } from '@/components/common/DemoProvider';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CalendarDays,
+  Info,
+  MapPin,
+  RefreshCw,
+} from 'lucide-react';
+import type { Event, EventSeatsResponse, Seat } from '@/types';
+import { getEventApi } from '@/lib/api/events';
+import { getEventSeatsApi } from '@/lib/api/seats';
+import { parseApiError } from '@/lib/api/auth';
 import Button from '@/components/common/Button';
 import EmptyState from '@/components/common/EmptyState';
 import SeatGrid from '@/components/seats/SeatGrid';
 import BookingSummary from '@/components/seats/BookingSummary';
-import { createSeats, getTotals } from '@/lib/seats';
-import { getAllEvents, getEventHref } from '@/lib/events';
+import { getPublicEventHref } from '@/lib/events';
+import { getTotals } from '@/lib/seats';
 import { formatDate, formatPrice } from '@/lib/format';
-// TODO: Migrate to backend Seat type in Step 3
-import type { LegacySeat as Seat } from '@/types/legacy-demo';
 
-type SeatSelectionProps = { id: string };
+type SeatSelectionProps = { id?: string };
 
-export default function SeatSelection({ id }: SeatSelectionProps) {
-  const { data, setData, ready } = useContext(DemoContext);
-  const params = useSearchParams();
-  const router = useRouter();
-  const [selected, setSelected] = useState<Seat[]>([]);
-  const event = getAllEvents(data.localEvents).find(
-    (item) => item.id === (id === 'local' ? params.get('event') : id),
-  );
-  useEffect(() => {
-    if (!ready) return;
-    const hold = data.hold;
-    setSelected(
-      hold?.eventId === event?.id && hold && hold.expiresAt > Date.now() ? hold.seats : [],
-    );
-  }, [ready, data.hold, event?.id]);
-  if (!event || event.status !== 'Published')
-    return (
-      <div className="page-container py-16">
-        <EmptyState
-          title={ready ? 'Event not found' : 'Loading…'}
-          description="Find an event to choose your seats."
-          href="/events"
-          label="Explore events"
-        />
+function SeatSelectionSkeleton() {
+  return (
+    <div className="page-container pt-7 pb-16" aria-busy="true" aria-label="Loading seat map">
+      <div className="border-line mb-7 flex items-center justify-between border-b pb-6">
+        <div className="bg-line/50 h-5 w-28 animate-pulse rounded" />
+        <div className="bg-line/50 h-5 w-52 animate-pulse rounded" />
       </div>
-    );
-  const purchased = data.bookings
-    .filter((booking) => booking.eventId === event.id && booking.id !== 'EF-1042')
-    .flatMap((booking) => booking.seats.map((seat) => seat.id));
-  const seats = createSeats(event).map((seat) =>
-    purchased.includes(seat.id) ? { ...seat, status: 'sold' as const } : seat,
+      <div className="bg-line/60 h-10 w-80 max-w-full animate-pulse rounded" />
+      <div className="bg-line/40 mt-4 mb-8 h-5 w-96 max-w-full animate-pulse rounded" />
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_310px]">
+        <div className="border-line space-y-5 rounded-xl border bg-white p-6">
+          <div className="flex items-center justify-between">
+            <div className="bg-line/60 h-7 w-48 animate-pulse rounded" />
+            <div className="bg-line/40 h-11 w-36 animate-pulse rounded-lg" />
+          </div>
+          <div className="bg-line/40 h-[420px] animate-pulse rounded-xl" />
+        </div>
+        <div className="border-line space-y-4 rounded-xl border bg-white p-5">
+          <div className="bg-line/60 h-6 w-32 animate-pulse rounded" />
+          <div className="bg-line/50 h-36 animate-pulse rounded-lg" />
+          <div className="bg-line/40 h-24 animate-pulse rounded" />
+          <div className="bg-line/60 h-12 animate-pulse rounded-lg" />
+        </div>
+      </div>
+    </div>
   );
+}
+
+export default function SeatSelection({ id: propId }: SeatSelectionProps) {
+  const routeParams = useParams<{ id?: string | string[] }>();
+  const rawRouteId = Array.isArray(routeParams.id) ? routeParams.id[0] : routeParams.id;
+  const eventIdOrSlug = propId || (rawRouteId ? decodeURIComponent(rawRouteId) : '');
+
+  const params = useSearchParams();
+  const preferredTier = params.get('tier');
+
+  const [event, setEvent] = useState<Event | null>(null);
+  const [seatMap, setSeatMap] = useState<EventSeatsResponse | null>(null);
+  const [selected, setSelected] = useState<Seat[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    if (!eventIdOrSlug) {
+      setLoading(false);
+      setNotFound(true);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setNotFound(false);
+    setError(null);
+    setNotice(null);
+
+    Promise.all([getEventApi(eventIdOrSlug), getEventSeatsApi(eventIdOrSlug)])
+      .then(([eventData, seatsData]) => {
+        if (!cancelled) {
+          setEvent(eventData);
+          setSeatMap(seatsData);
+          setSelected([]);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          const parsed = parseApiError(err);
+          setEvent(null);
+          setSeatMap(null);
+          if (parsed.statusCode === 404 || parsed.statusCode === 400) {
+            setNotFound(true);
+          } else {
+            setError(parsed.message);
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [eventIdOrSlug, reloadKey]);
+
+  const refreshSeats = useCallback(async () => {
+    if (!eventIdOrSlug || refreshing) return;
+    setRefreshing(true);
+    setError(null);
+
+    try {
+      const updatedMap = await getEventSeatsApi(eventIdOrSlug);
+      setSeatMap(updatedMap);
+
+      const availableById = new Map(
+        updatedMap.seats
+          .filter((seat) => seat.status === 'AVAILABLE')
+          .map((seat) => [seat.id, seat]),
+      );
+
+      setSelected((prev) => {
+        const stillAvailable = prev
+          .map((seat) => availableById.get(seat.id))
+          .filter((seat): seat is Seat => Boolean(seat));
+
+        if (stillAvailable.length < prev.length) {
+          setNotice('Some previously selected seats are no longer available and were removed.');
+        }
+        return stillAvailable;
+      });
+    } catch (err: unknown) {
+      setError(parseApiError(err).message);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [eventIdOrSlug, refreshing]);
 
   function toggleSeat(seat: Seat) {
-    if (seat.status !== 'available') return;
+    if (seat.status !== 'AVAILABLE') return;
+    setNotice(null);
     setSelected((prev) =>
       prev.some((item) => item.id === seat.id)
         ? prev.filter((item) => item.id !== seat.id)
@@ -59,28 +156,64 @@ export default function SeatSelection({ id }: SeatSelectionProps) {
     );
   }
 
-  function continueBooking() {
+  function handleContinueCheckout() {
     if (!event || !selected.length) return;
-    const existingHold = data.hold;
-    const sameSeats =
-      existingHold?.eventId === event.id &&
-      existingHold.seats.length === selected.length &&
-      selected.every((seat) => existingHold.seats.some((item) => item.id === seat.id));
-    const expiresAt =
-      sameSeats && existingHold && existingHold.expiresAt > Date.now()
-        ? existingHold.expiresAt
-        : Date.now() + 10 * 60 * 1000;
-    setData((prev) => ({
-      ...prev,
-      hold: { eventId: event.id, seats: selected, expiresAt },
-    }));
-    router.push(getEventHref(event, '/checkout'));
+    // TODO: Wire to POST /holds in Phase 5 and route to real checkout in Phase 6
+    const labels = selected.map((seat) => seat.label).join(', ');
+    const { total } = getTotals(selected);
+    setNotice(
+      `Selected ${labels} (${formatPrice(total)}). Real 10-minute seat holds and checkout will be enabled in Phase 5/6.`,
+    );
+  }
+
+  if (loading) {
+    return <SeatSelectionSkeleton />;
+  }
+
+  if (notFound) {
+    return (
+      <div className="page-container py-16">
+        <EmptyState
+          title="Event not found"
+          description="This event may have been unpublished or removed. Find an event to choose your seats."
+          href="/events"
+          label="Explore events"
+        />
+      </div>
+    );
+  }
+
+  if ((error && !seatMap) || !event || !seatMap) {
+    return (
+      <div className="page-container py-16">
+        <div
+          role="alert"
+          className="border-danger/30 bg-danger/5 mx-auto flex max-w-lg flex-col items-center rounded-xl border p-8 text-center"
+        >
+          <AlertCircle className="text-danger mb-3 size-8" />
+          <h1 className="text-2xl">Could not load seat map</h1>
+          <p className="text-muted mt-2 text-sm">{error || 'Please try again in a moment.'}</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button variant="secondary" onClick={() => setReloadKey((prev) => prev + 1)}>
+              <RefreshCw className="size-4" />
+              Try again
+            </Button>
+            <Link href="/events" className="primary-link">
+              Explore events
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="page-container pt-7 pb-36 lg:pb-16">
       <div className="border-line mb-7 flex flex-wrap items-center justify-between gap-4 border-b pb-6">
-        <Link href={getEventHref(event)} className="text-muted flex items-center gap-2 text-sm">
+        <Link
+          href={getPublicEventHref(event)}
+          className="text-muted hover:text-brand flex items-center gap-2 text-sm"
+        >
           <ArrowLeft className="size-4" />
           Event details
         </Link>
@@ -97,43 +230,88 @@ export default function SeatSelection({ id }: SeatSelectionProps) {
           <span className="text-muted">3 · Ticket</span>
         </div>
       </div>
-      <h1 className="text-3xl sm:text-4xl">A great night. Your favorite seats.</h1>
-      {params.get('tier') === 'VIP' && (
-        <p className="text-brand mt-3 text-sm">Looking for VIP? Choose a seat in rows A or B.</p>
-      )}
-      <div className="text-muted mt-4 mb-8 flex flex-wrap items-center gap-3 text-sm">
-        <span className="text-ink font-semibold">{event.title}</span>
-        <span className="hidden sm:inline">·</span>
-        <span className="flex items-center gap-2">
-          <CalendarDays className="size-4" />
-          {formatDate(event.date, true)}
-        </span>
-        <span className="flex items-center gap-2">
-          <MapPin className="size-4" />
-          {event.venue}
-        </span>
+
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl sm:text-4xl">A great night. Your favorite seats.</h1>
+          {preferredTier && (
+            <p className="text-brand mt-3 text-sm">
+              Looking for {preferredTier}? Choose a seat in the {preferredTier} section below.
+            </p>
+          )}
+          <div className="text-muted mt-4 mb-8 flex flex-wrap items-center gap-3 text-sm">
+            <span className="text-ink font-semibold">{event.title}</span>
+            <span className="hidden sm:inline">·</span>
+            <span className="flex items-center gap-2">
+              <CalendarDays className="size-4" />
+              {formatDate(event.startsAt, true)}
+            </span>
+            <span className="flex items-center gap-2">
+              <MapPin className="size-4" />
+              {event.venue?.name ?? 'Venue TBA'}
+            </span>
+          </div>
+        </div>
+        <Button variant="secondary" onClick={refreshSeats} disabled={refreshing}>
+          <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing…' : 'Refresh seats'}
+        </Button>
       </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="border-danger/30 bg-danger/5 text-danger mb-6 rounded-lg border px-4 py-3 text-sm"
+        >
+          {error}
+        </p>
+      )}
+
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_310px]">
-        <SeatGrid seats={seats} selected={selected} columns={event.columns} onSelect={toggleSeat} />
+        <SeatGrid
+          seats={seatMap.seats}
+          selected={selected}
+          rows={seatMap.rows}
+          columns={seatMap.columns}
+          ticketClasses={seatMap.ticketClasses}
+          seatSummary={seatMap.seatSummary}
+          onSelect={toggleSeat}
+        />
         <aside className="border-line rounded-xl border bg-white p-5 lg:sticky lg:top-6">
           <BookingSummary event={event} seats={selected} onRemove={toggleSeat} />
-          <Button onClick={continueBooking} disabled={!selected.length} className="mt-6 w-full">
+          <Button
+            onClick={handleContinueCheckout}
+            disabled={!selected.length}
+            className="mt-6 w-full"
+          >
             Continue to checkout <ArrowRight className="size-4" />
           </Button>
+          {notice && (
+            <p
+              role="status"
+              className="border-brand/20 bg-mint text-brand mt-4 rounded-lg border p-3 text-xs leading-5"
+            >
+              {notice}
+            </p>
+          )}
           <p className="text-muted mt-4 flex items-start gap-2 text-xs leading-5">
-            <Info className="mt-0.5 size-4 shrink-0" />A 10-minute demo hold starts when you
-            continue. No real seats are reserved.
+            <Info className="mt-0.5 size-4 shrink-0" />
+            Live seat availability is loaded from the backend. Hold reservations and checkout arrive
+            in Phase 5/6.
           </p>
         </aside>
       </div>
+
       <div className="border-line shadow-card fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t bg-white px-5 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] lg:hidden">
         <div>
-          <p className="text-muted text-xs">{selected.length} seats selected</p>
+          <p className="text-muted text-xs">
+            {selected.length} {selected.length === 1 ? 'seat' : 'seats'} selected
+          </p>
           <p aria-live="polite" className="mt-1 font-bold">
             {formatPrice(getTotals(selected).total)}
           </p>
         </div>
-        <Button disabled={!selected.length} onClick={continueBooking}>
+        <Button disabled={!selected.length} onClick={handleContinueCheckout}>
           Continue <ArrowRight className="size-4" />
         </Button>
       </div>

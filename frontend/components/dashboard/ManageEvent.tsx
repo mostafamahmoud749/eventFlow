@@ -178,9 +178,21 @@ export default function ManageEvent() {
           <p className="text-muted mb-5 text-sm">
             Read-only availability preview. Use the event’s public page to select seats.
           </p>
+          {/* TODO: Wire to getEventSeatsApi in Step 4 */}
           <SeatGrid
-            seats={seats}
+            seats={seats.map((seat) => ({
+              id: seat.id,
+              row: seat.row,
+              number: seat.number,
+              label: `${seat.row}${seat.number}`,
+              ticketClassId: seat.tier,
+              tier: seat.tier,
+              price: seat.price,
+              status:
+                seat.status === 'sold' ? 'BOOKED' : seat.status === 'held' ? 'HELD' : 'AVAILABLE',
+            }))}
             selected={[]}
+            rows={event.rows}
             columns={event.columns}
             readOnly
             onSelect={() => {}}

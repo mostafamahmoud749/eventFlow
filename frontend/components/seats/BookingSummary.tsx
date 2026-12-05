@@ -1,28 +1,34 @@
 import Image from 'next/image';
-import { X, MapPin, CalendarDays } from 'lucide-react';
-// TODO: Migrate to backend Event & Seat types in Step 3 / Phase 5–6
-import type { LegacyEvent as Event, LegacySeat as Seat } from '@/types/legacy-demo';
+import { CalendarDays, MapPin, X } from 'lucide-react';
+import type { Event, Seat } from '@/types';
+import { getEventCoverImage } from '@/lib/events';
 import { formatDate, formatPrice } from '@/lib/format';
 import { getTotals } from '@/lib/seats';
 
-type BookingSummaryProps = { event: Event; seats: Seat[]; onRemove?: (seat: Seat) => void };
+type BookingSummaryProps = {
+  event: Pick<Event, 'title' | 'startsAt' | 'coverImageUrl' | 'category' | 'venue'>;
+  seats: Seat[];
+  onRemove?: (seat: Seat) => void;
+};
 
 export default function BookingSummary({ event, seats, onRemove }: BookingSummaryProps) {
   const { subtotal, fee, total } = getTotals(seats);
+  const coverImage = getEventCoverImage(event);
+
   return (
     <>
       <h2 className="mb-5 text-xl">Your {onRemove ? 'seats' : 'order summary'}</h2>
       <div className="relative mb-4 h-36 overflow-hidden rounded-lg">
-        <Image src={event.image} alt="" fill sizes="340px" className="object-cover" />
+        <Image src={coverImage} alt="" fill sizes="340px" className="object-cover" />
       </div>
       <h3 className="text-lg">{event.title}</h3>
       <p className="text-muted mt-3 mb-2 flex items-center gap-2 text-xs">
-        <CalendarDays className="size-3.5" />
-        {formatDate(event.date, true)}
+        <CalendarDays className="size-3.5 shrink-0" />
+        {formatDate(event.startsAt, true)}
       </p>
       <p className="text-muted flex items-center gap-2 text-xs">
-        <MapPin className="size-3.5" />
-        {event.venue}
+        <MapPin className="size-3.5 shrink-0" />
+        {event.venue?.name ?? 'Venue TBA'}
       </p>
       <div aria-live="polite" className="border-line mt-5 border-y py-4">
         {!seats.length ? (
@@ -33,26 +39,32 @@ export default function BookingSummary({ event, seats, onRemove }: BookingSummar
           </p>
         ) : (
           <ul className="max-h-60 space-y-3 overflow-auto">
-            {seats.map((seat) => (
-              <li key={seat.id} className="flex items-center gap-2 text-xs">
-                <span
-                  className={`rounded px-2 py-1 font-medium ${seat.tier === 'VIP' ? 'bg-coral/15 text-[#8f3926]' : 'bg-mint text-brand'}`}
-                >
-                  {seat.tier}
-                </span>
-                <strong>{seat.id}</strong>
-                <span className="ml-auto">{formatPrice(seat.price)}</span>
-                {onRemove && (
-                  <button
-                    aria-label={`Remove seat ${seat.id}`}
-                    onClick={() => onRemove(seat)}
-                    className="hover:bg-canvas flex size-8 items-center justify-center rounded"
+            {seats.map((seat) => {
+              const isVip = seat.tier.trim().toLowerCase() === 'vip';
+              return (
+                <li key={seat.id} className="flex items-center gap-2 text-xs">
+                  <span
+                    className={`rounded px-2 py-1 font-medium ${
+                      isVip ? 'bg-coral/15 text-[#8f3926]' : 'bg-mint text-brand'
+                    }`}
                   >
-                    <X className="size-3.5" />
-                  </button>
-                )}
-              </li>
-            ))}
+                    {seat.tier}
+                  </span>
+                  <strong>{seat.label}</strong>
+                  <span className="ml-auto">{formatPrice(seat.price)}</span>
+                  {onRemove && (
+                    <button
+                      type="button"
+                      aria-label={`Remove seat ${seat.label}`}
+                      onClick={() => onRemove(seat)}
+                      className="hover:bg-canvas flex size-8 items-center justify-center rounded"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
