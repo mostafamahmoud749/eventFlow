@@ -8,6 +8,50 @@ function parseDateValue(value: string): Date {
   return new Date(value);
 }
 
+function getCairoUtcOffset(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Cairo',
+    timeZoneName: 'longOffset',
+  }).formatToParts(date);
+  const offsetPart = parts.find((part) => part.type === 'timeZoneName')?.value ?? 'GMT+02:00';
+  const match = offsetPart.match(/GMT([+-]\d{2}:\d{2})/);
+  return match ? match[1] : '+02:00';
+}
+
+export function combineCairoDateTime(date: string, time: string): string {
+  const normalizedTime = time.length === 5 ? `${time}:00` : time;
+  const probe = new Date(`${date}T12:00:00Z`);
+  const offset = Number.isNaN(probe.getTime()) ? '+02:00' : getCairoUtcOffset(probe);
+  return `${date}T${normalizedTime}${offset}`;
+}
+
+export function extractCairoDateAndTime(value: string | null | undefined): {
+  date: string;
+  time: string;
+} {
+  if (!value) return { date: '', time: '' };
+  const parsed = parseDateValue(value);
+  if (Number.isNaN(parsed.getTime())) return { date: '', time: '' };
+
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(parsed);
+
+  const timeParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(parsed);
+
+  const hour = timeParts.find((part) => part.type === 'hour')?.value ?? '00';
+  const minute = timeParts.find((part) => part.type === 'minute')?.value ?? '00';
+  return { date, time: `${hour}:${minute}` };
+}
+
 export function formatPrice(value: number) {
   return `EGP ${new Intl.NumberFormat('en-EG', { maximumFractionDigits: 2 }).format(value)}`;
 }

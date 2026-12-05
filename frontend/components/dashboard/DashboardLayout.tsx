@@ -1,39 +1,115 @@
 'use client';
 
-import { useContext, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   ArrowLeft,
+  AudioLines,
   CalendarDays,
   ChevronRight,
   House,
+  Lock,
   Menu,
   Plus,
   Settings,
+  ShieldAlert,
   Ticket,
   X,
-  AudioLines,
 } from 'lucide-react';
 import Logo from '@/components/common/Logo';
-import { DemoContext } from '@/components/common/DemoProvider';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname().replace(/\/$/, '');
-  const { data } = useContext(DemoContext);
+  const { user, isAuthenticated, isLoading } = useAuth();
   const [open, setOpen] = useState(false);
+
   const links = [
     { label: 'Overview', href: '/dashboard', icon: House },
     { label: 'My events', href: '/dashboard/events', icon: CalendarDays },
     { label: 'Reservations', href: '/dashboard/reservations', icon: Ticket },
     { label: 'Organization settings', href: '/dashboard/settings', icon: Settings },
   ];
+
   const active = links.find(
     (link) =>
       pathname === link.href ||
       (link.href !== '/dashboard' && pathname.startsWith(`${link.href}/`)),
   );
+
+  const hasOrganizerAccess =
+    isAuthenticated && (user?.role === 'ORGANIZER' || user?.role === 'ADMIN');
+
+  const displayName = user?.name || 'Organizer';
+  const initials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .slice(0, 2)
+    .join('');
+  const workspaceLabel = user?.role === 'ADMIN' ? 'Admin workspace' : 'Organizer workspace';
+
+  if (isLoading) {
+    return (
+      <div className="page-container flex min-h-screen items-center justify-center py-16">
+        <p className="text-muted text-sm">Checking your organizer session…</p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    const nextPath = pathname || '/dashboard';
+    return (
+      <div className="page-container flex min-h-screen items-center justify-center py-16">
+        <div className="border-line max-w-md rounded-xl border bg-white p-8 text-center">
+          <span className="bg-mint text-brand mx-auto mb-4 flex size-12 items-center justify-center rounded-full">
+            <Lock className="size-5" />
+          </span>
+          <h1 className="text-2xl">Sign in to your organizer workspace</h1>
+          <p className="text-muted mt-3 text-sm leading-6">
+            Create events, manage ticket pricing, and publish live seat maps from your organizer
+            account.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link href={`/login?next=${encodeURIComponent(nextPath)}`} className="primary-link">
+              Sign in
+            </Link>
+            <Link href="/register" className="secondary-link">
+              Create organizer account
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasOrganizerAccess) {
+    return (
+      <div className="page-container flex min-h-screen items-center justify-center py-16">
+        <div className="border-line max-w-md rounded-xl border bg-white p-8 text-center">
+          <span className="text-amber mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-amber-50">
+            <ShieldAlert className="size-5" />
+          </span>
+          <h1 className="text-2xl">Organizer access required</h1>
+          <p className="text-muted mt-3 text-sm leading-6">
+            You are signed in as <strong>{user?.email}</strong> ({user?.role}). Switch to an
+            Organizer or Admin account to create and manage events.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link href="/events" className="primary-link">
+              Explore events
+            </Link>
+            <Link href="/profile" className="secondary-link">
+              View profile
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen lg:pl-64">
       {open && (
@@ -57,12 +133,12 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           </button>
         </div>
         <div className="border-line mt-8 mb-6 flex items-center gap-3 rounded-lg border p-3">
-          <div className="bg-ink flex size-9 items-center justify-center rounded-lg text-white">
+          <div className="bg-ink flex size-9 shrink-0 items-center justify-center rounded-lg text-white">
             <AudioLines className="size-5" />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{data.organization.name}</p>
-            <p className="text-muted mt-0.5 text-xs">Organizer workspace</p>
+            <p className="truncate text-sm font-semibold">{displayName}</p>
+            <p className="text-muted mt-0.5 text-xs">{workspaceLabel}</p>
           </div>
         </div>
         <Link
@@ -97,15 +173,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           </Link>
           <Link href="/profile" className="border-line flex items-center gap-3 border-t pt-5">
             <span className="bg-mint text-brand flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
-              {data.user.name
-                .split(' ')
-                .map((part) => part[0])
-                .slice(0, 2)
-                .join('')}
+              {initials || 'OR'}
             </span>
             <div className="min-w-0">
-              <p className="truncate text-xs font-semibold">{data.user.name}</p>
-              <p className="text-muted mt-1 text-[11px]">Personal account</p>
+              <p className="truncate text-xs font-semibold">{displayName}</p>
+              <p className="text-muted mt-1 truncate text-[11px]">{user?.email}</p>
             </div>
           </Link>
         </div>
@@ -120,13 +192,13 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             <Menu className="size-5" />
           </button>
           <p className="text-muted flex items-center gap-2 text-sm">
-            <span className="hidden sm:inline">{data.organization.name}</span>
+            <span className="hidden sm:inline">{displayName}</span>
             <ChevronRight className="hidden size-3 sm:inline" />
             <span className="text-ink font-medium">{active?.label || 'Overview'}</span>
           </p>
         </div>
         <span className="bg-mint text-brand rounded-full px-3 py-1.5 text-xs font-medium">
-          Demo workspace
+          {workspaceLabel}
         </span>
       </header>
       <div className="mx-auto max-w-[1380px] p-5 py-8 lg:p-10">{children}</div>

@@ -1,33 +1,97 @@
 'use client';
 
-import { useContext } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, CalendarDays, Coins, Plus, Ticket, Users } from 'lucide-react';
-import { DemoContext } from '@/components/common/DemoProvider';
+import {
+  AlertCircle,
+  Armchair,
+  ArrowRight,
+  CalendarDays,
+  CheckCircle2,
+  FileEdit,
+  Plus,
+  RefreshCw,
+} from 'lucide-react';
+import type { Event } from '@/types';
+import { getMyEventsApi, publishEventApi } from '@/lib/api/events';
+import { parseApiError } from '@/lib/api/auth';
+import { useAuth } from '@/components/auth/AuthProvider';
 import EventList from '@/components/dashboard/EventList';
-import { getAllEvents } from '@/lib/events';
-import { formatPrice } from '@/lib/format';
+import EmptyState from '@/components/common/EmptyState';
+import Button from '@/components/common/Button';
 
 export default function Overview() {
-  const { data } = useContext(DemoContext);
-  const organizerEvents = getAllEvents(data.localEvents).filter(
-    (event) =>
-      event.organizer === 'Nile Live' || data.localEvents.some((item) => item.id === event.id),
-  );
-  const bookings = data.bookings.filter((booking) =>
-    organizerEvents.some((event) => event.id === booking.eventId),
-  );
-  const totalSeats = bookings.reduce((sum, booking) => sum + booking.seats.length, 0);
-  const revenue = bookings.reduce(
-    (sum, booking) => sum + booking.seats.reduce((total, seat) => total + seat.price, 0),
-    0,
-  );
+  const { user } = useAuth();
+  const [events, setEvents] = useState<Event[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    eventId?: string;
+  } | null>(null);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    getMyEventsApi({ limit: 50 })
+      .then((data) => {
+        if (!cancelled) setEvents(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(parseApiError(err).message);
+          setEvents([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
+
+  async function handlePublish(event: Event) {
+    if (publishingId) return;
+    setPublishingId(event.id);
+    setActionMessage(null);
+
+    try {
+      const published = await publishEventApi(event.id);
+      setEvents((prev) => prev.map((item) => (item.id === published.id ? published : item)));
+      setActionMessage({
+        type: 'success',
+        text: `“${published.title}” is now published and live.`,
+      });
+    } catch (err: unknown) {
+      setActionMessage({
+        type: 'error',
+        text: parseApiError(err).message,
+        eventId: event.id,
+      });
+    } finally {
+      setPublishingId(null);
+    }
+  }
+
+  const publishedCount = events.filter((event) => event.status === 'PUBLISHED').length;
+  const draftCount = events.filter((event) => event.status === 'DRAFT').length;
+  const totalCapacity = events.reduce((sum, event) => sum + event.rows * event.columns, 0);
+  const firstName = user?.name?.split(' ')[0] || 'Organizer';
+
   const stats = [
-    { label: 'Ticket revenue', value: formatPrice(revenue), icon: Coins },
-    { label: 'Demo bookings', value: bookings.length, icon: Ticket },
-    { label: 'Tickets booked', value: totalSeats, icon: Users },
-    { label: 'Your events', value: organizerEvents.length, icon: CalendarDays },
+    { label: 'Your events', value: events.length, icon: CalendarDays },
+    { label: 'Published', value: publishedCount, icon: CheckCircle2 },
+    { label: 'Drafts', value: draftCount, icon: FileEdit },
+    { label: 'Total seat capacity', value: totalCapacity, icon: Armchair },
   ];
+
   return (
     <>
       <div className="mb-8 flex flex-wrap items-start justify-between gap-5">
@@ -35,7 +99,7 @@ export default function Overview() {
           <p className="text-brand mb-2 text-xs font-semibold tracking-[2px]">
             GOOD THINGS START WITH YOU
           </p>
-          <h1 className="text-3xl lg:text-4xl">Welcome back, {data.user.name.split(' ')[0]}.</h1>
+          <h1 className="text-3xl lg:text-4xl">Welcome back, {firstName}.</h1>
           <p className="text-muted mt-3 text-sm">
             Here’s what’s happening in your corner of EventFlow.
           </p>
@@ -45,6 +109,7 @@ export default function Overview() {
           Create event
         </Link>
       </div>
+
       <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map(({ label, value, icon: Icon }) => (
           <div key={label} className="border-line rounded-xl border bg-white p-6">
@@ -52,13 +117,43 @@ export default function Overview() {
               <Icon className="size-5" />
             </span>
             <p className="text-muted text-xs">{label}</p>
-            <p className="font-heading mt-2 text-2xl font-bold">{value}</p>
-            <p className="text-muted mt-3 text-[11px]">From your local demo data</p>
+            <p className="font-heading mt-2 text-2xl font-bold">
+              {loading ? '—' : value.toLocaleString()}
+            </p>
           </div>
         ))}
       </div>
+
+      {actionMessage && (
+        <div
+          role={actionMessage.type === 'error' ? 'alert' : 'status'}
+          className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4 text-sm ${
+            actionMessage.type === 'success'
+              ? 'bg-mint text-brand'
+              : 'border-danger/30 bg-danger/5 text-danger border'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {actionMessage.type === 'success' ? (
+              <CheckCircle2 className="size-5 shrink-0" />
+            ) : (
+              <AlertCircle className="size-5 shrink-0" />
+            )}
+            {actionMessage.text}
+          </span>
+          {actionMessage.eventId && (
+            <Link
+              href={`/dashboard/events/new?edit=${encodeURIComponent(actionMessage.eventId)}`}
+              className="font-semibold underline underline-offset-4"
+            >
+              Edit draft
+            </Link>
+          )}
+        </div>
+      )}
+
       <div className="mb-6 flex items-center justify-between">
-        <h2 className="text-xl">Your next big moments</h2>
+        <h2 className="text-xl">Your recent events</h2>
         <Link
           href="/dashboard/events"
           className="text-brand flex items-center gap-2 text-sm font-semibold"
@@ -66,59 +161,72 @@ export default function Overview() {
           All events <ArrowRight className="size-4" />
         </Link>
       </div>
-      <EventList events={organizerEvents.slice(0, 4)} />
-      <div className="mt-8 grid gap-6 xl:grid-cols-2">
-        <div className="border-line rounded-xl border bg-white p-6">
-          <div className="mb-5 flex items-center justify-between">
-            <h2 className="text-xl">Recent reservations</h2>
-            <Link href="/dashboard/reservations" className="text-brand text-xs font-semibold">
-              View all
-            </Link>
-          </div>
-          {bookings
-            .slice(-3)
-            .reverse()
-            .map((booking) => (
-              <Link
-                key={booking.id}
-                href={`/dashboard/events/manage?id=${booking.eventId}&tab=Reservations`}
-                className="border-line flex items-center justify-between gap-3 border-t py-4"
-              >
-                <div>
-                  <p className="text-sm font-medium">{booking.name}</p>
-                  <p className="text-muted mt-1 text-xs">
-                    {booking.id} · {booking.seats.length} seats
-                  </p>
-                </div>
-                <span className="text-sm font-semibold">{formatPrice(booking.total)}</span>
-              </Link>
-            ))}
+
+      {loading ? (
+        <div className="border-line space-y-4 rounded-xl border bg-white p-5" aria-busy="true">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <div key={index} className="flex items-center gap-4">
+              <div className="bg-line/50 size-16 shrink-0 animate-pulse rounded-lg" />
+              <div className="flex-1 space-y-2">
+                <div className="bg-line/60 h-4 w-1/3 animate-pulse rounded" />
+                <div className="bg-line/40 h-3 w-1/4 animate-pulse rounded" />
+              </div>
+              <div className="bg-line/50 h-8 w-24 animate-pulse rounded-lg" />
+            </div>
+          ))}
         </div>
-        <div className="bg-mint relative overflow-hidden rounded-xl p-7">
-          <span className="border-brand/5 absolute -top-10 -right-10 size-40 rounded-full border-[24px]" />
-          <p className="text-brand text-xs font-semibold tracking-wider">
-            MAKE YOUR NEXT IDEA HAPPEN
-          </p>
-          <h2 className="mt-4 mb-3 max-w-sm text-2xl">
-            Small gatherings.
-            <br />
-            Big memories.
-          </h2>
-          <p className="text-muted max-w-sm text-sm leading-6">
-            From the first detail to the very last seat, your next event starts right here.
-          </p>
-          <Link
-            href="/dashboard/events/new"
-            className="text-brand mt-5 inline-flex items-center gap-2 text-sm font-semibold"
+      ) : error ? (
+        <div
+          role="alert"
+          className="border-danger/30 bg-danger/5 flex flex-col items-center rounded-xl border p-8 text-center"
+        >
+          <AlertCircle className="text-danger mb-3 size-8" />
+          <h3 className="text-lg font-semibold">Could not load your events</h3>
+          <p className="text-muted mt-1 max-w-md text-sm">{error}</p>
+          <Button
+            variant="secondary"
+            onClick={() => setReloadKey((prev) => prev + 1)}
+            className="mt-5"
           >
-            Create something great <ArrowRight className="size-4" />
-          </Link>
+            <RefreshCw className="size-4" />
+            Try again
+          </Button>
         </div>
+      ) : events.length > 0 ? (
+        <EventList
+          events={events.slice(0, 5)}
+          onPublish={handlePublish}
+          publishingId={publishingId}
+        />
+      ) : (
+        <EmptyState
+          title="No events yet"
+          description="Create your first event to generate a live seat map and start welcoming attendees."
+          href="/dashboard/events/new"
+          label="Create your first event"
+        />
+      )}
+
+      <div className="bg-mint relative mt-8 overflow-hidden rounded-xl p-7">
+        <span className="border-brand/5 absolute -top-10 -right-10 size-40 rounded-full border-[24px]" />
+        <p className="text-brand text-xs font-semibold tracking-wider">
+          MAKE YOUR NEXT IDEA HAPPEN
+        </p>
+        <h2 className="mt-4 mb-3 max-w-sm text-2xl">
+          Small gatherings.
+          <br />
+          Big memories.
+        </h2>
+        <p className="text-muted max-w-sm text-sm leading-6">
+          From the first detail to the very last seat, your next event starts right here.
+        </p>
+        <Link
+          href="/dashboard/events/new"
+          className="text-brand mt-5 inline-flex items-center gap-2 text-sm font-semibold"
+        >
+          Create something great <ArrowRight className="size-4" />
+        </Link>
       </div>
-      <p className="text-muted mt-6 text-xs">
-        Demo figures are calculated from local sample bookings. Ticket revenue excludes service
-        fees.
-      </p>
     </>
   );
 }

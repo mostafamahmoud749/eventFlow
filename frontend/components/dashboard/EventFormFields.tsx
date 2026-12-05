@@ -1,19 +1,47 @@
 import Image from 'next/image';
-import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
-import { CheckCircle2, ImagePlus, Info, Users } from 'lucide-react';
+import type { Dispatch, SetStateAction } from 'react';
+import { CheckCircle2, Info, Users } from 'lucide-react';
 import Input from '@/components/common/Input';
-import { categories } from '@/data/events';
-import { formatDate, formatPrice } from '@/lib/format';
-// TODO: Migrate to backend Category & Event types in Step 4
-import type { LegacyCategory as Category, LegacyEvent as Event } from '@/types/legacy-demo';
+import type { Category, Venue } from '@/types';
+import { formatDate, formatPrice, formatTime } from '@/lib/format';
+
+export type EventFormValues = {
+  title: string;
+  description: string;
+  coverImageUrl: string;
+  categoryId: string;
+  venueId: string;
+  date: string;
+  doors: string;
+  time: string;
+  endTime: string;
+  rows: number;
+  columns: number;
+  price: number;
+  vipPrice: number;
+  accessible: boolean;
+};
+
+export const COVER_IMAGE_PRESETS = [
+  { label: 'Jazz', url: '/images/jazz.jpg' },
+  { label: 'Music', url: '/images/music.jpg' },
+  { label: 'Sports', url: '/images/sports.jpg' },
+  { label: 'Arts', url: '/images/art.jpg' },
+  { label: 'Theatre', url: '/images/theatre.jpg' },
+  { label: 'Workshop', url: '/images/pottery.jpg' },
+];
 
 type EventFormFieldsProps = {
   step: number;
-  form: Event;
-  setForm: Dispatch<SetStateAction<Event>>;
+  form: EventFormValues;
+  setForm: Dispatch<SetStateAction<EventFormValues>>;
   errors: Record<string, string>;
+  categories: Category[];
+  venues: Venue[];
+  catalogLoading: boolean;
   seatingLocked: boolean;
-  onImageChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  organizerName: string;
+  onClearFieldError: (field: string) => void;
 };
 
 export default function EventFormFields({
@@ -21,12 +49,22 @@ export default function EventFormFields({
   form,
   setForm,
   errors,
+  categories,
+  venues,
+  catalogLoading,
   seatingLocked,
-  onImageChange,
+  organizerName,
+  onClearFieldError,
 }: EventFormFieldsProps) {
-  function updateField(field: keyof Event, value: string | number | boolean) {
+  function updateField<K extends keyof EventFormValues>(field: K, value: EventFormValues[K]) {
+    onClearFieldError(field);
     setForm((prev) => ({ ...prev, [field]: value }));
   }
+
+  const selectedVenue = venues.find((venue) => venue.id === form.venueId) ?? null;
+  const rawCover = form.coverImageUrl.trim();
+  const previewImage =
+    rawCover.startsWith('/') || /^https?:\/\/.+/.test(rawCover) ? rawCover : '/images/jazz.jpg';
 
   if (step === 0)
     return (
@@ -42,19 +80,33 @@ export default function EventFormFields({
           required
         />
         <div>
-          <label htmlFor="category" className="mb-2 block text-sm font-medium">
+          <label htmlFor="categoryId" className="mb-2 block text-sm font-medium">
             Category
           </label>
           <select
-            id="category"
+            id="categoryId"
+            name="categoryId"
             className="field"
-            value={form.category}
-            onChange={(e) => updateField('category', e.target.value as Category)}
+            disabled={catalogLoading}
+            value={form.categoryId}
+            aria-invalid={!!errors.categoryId}
+            aria-describedby={errors.categoryId ? 'categoryId-error' : undefined}
+            onChange={(e) => updateField('categoryId', e.target.value)}
           >
+            <option value="">
+              {catalogLoading ? 'Loading categories…' : 'Select a category (optional)'}
+            </option>
             {categories.map((category) => (
-              <option key={category}>{category}</option>
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
             ))}
           </select>
+          {errors.categoryId && (
+            <p id="categoryId-error" role="alert" className="text-danger mt-1 text-sm">
+              {errors.categoryId}
+            </p>
+          )}
         </div>
         <div>
           <label htmlFor="description" className="mb-2 block text-sm font-medium">
@@ -62,8 +114,9 @@ export default function EventFormFields({
           </label>
           <textarea
             id="description"
+            name="description"
             rows={5}
-            placeholder="The atmosphere, the experience, the reason they’ll want to be there…"
+            placeholder="The atmosphere, the experience, the reason they’ll want to be there… (at least 20 characters to publish)"
             className="field resize-y"
             value={form.description}
             onChange={(e) => updateField('description', e.target.value)}
@@ -71,37 +124,53 @@ export default function EventFormFields({
             aria-describedby={errors.description ? 'description-error' : undefined}
           />
           {errors.description && (
-            <p id="description-error" className="text-danger mt-1 text-sm">
+            <p id="description-error" role="alert" className="text-danger mt-1 text-sm">
               {errors.description}
             </p>
           )}
         </div>
-        <div>
-          <p className="mb-2 text-sm font-medium">Cover image</p>
-          <label
-            htmlFor="cover"
-            className="border-brand/30 bg-mint/30 hover:bg-mint flex cursor-pointer flex-col items-center gap-3 rounded-xl border border-dashed p-6 text-center"
-          >
-            <ImagePlus className="text-brand size-7" />
-            <span className="text-brand text-sm font-semibold">Choose an image</span>
-            <span className="text-muted text-xs">
-              JPG, PNG, or WebP · Up to 2 MB
-              <br />
-              The sample cover is used until you choose one.
-            </span>
-            <input
-              id="cover"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={onImageChange}
-              className="file:text-brand w-full min-w-0 max-w-full text-xs file:mr-3 file:rounded file:border-0 file:bg-white file:p-2"
-            />
-          </label>
-          {errors.image && (
-            <p role="alert" className="text-danger mt-2 text-sm">
-              {errors.image}
-            </p>
-          )}
+        <div className="space-y-3">
+          <Input
+            label="Cover image URL"
+            name="coverImageUrl"
+            placeholder="https://example.com/cover.jpg or /images/jazz.jpg"
+            value={form.coverImageUrl}
+            error={errors.coverImageUrl}
+            onChange={(e) => updateField('coverImageUrl', e.target.value)}
+          />
+          <div>
+            <p className="text-muted mb-2 text-xs">Or choose a preset cover:</p>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {COVER_IMAGE_PRESETS.map((preset) => {
+                const active = form.coverImageUrl === preset.url;
+                return (
+                  <button
+                    key={preset.url}
+                    type="button"
+                    onClick={() => updateField('coverImageUrl', preset.url)}
+                    className={`group relative overflow-hidden rounded-lg border text-left transition ${
+                      active
+                        ? 'border-brand ring-brand/25 ring-2'
+                        : 'border-line hover:border-brand'
+                    }`}
+                  >
+                    <div className="relative h-14 w-full">
+                      <Image
+                        src={preset.url}
+                        alt={preset.label}
+                        fill
+                        sizes="120px"
+                        className="object-cover"
+                      />
+                    </div>
+                    <span className="block truncate bg-white px-1.5 py-1 text-center text-[11px] font-medium">
+                      {preset.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -121,7 +190,7 @@ export default function EventFormFields({
         />
         <div className="grid gap-4 sm:grid-cols-3">
           <Input
-            label="Doors open"
+            label="Doors open (optional)"
             name="doors"
             type="time"
             value={form.doors}
@@ -135,9 +204,10 @@ export default function EventFormFields({
             value={form.time}
             error={errors.time}
             onChange={(e) => updateField('time', e.target.value)}
+            required
           />
           <Input
-            label="Ends at"
+            label="Ends at (optional)"
             name="endTime"
             type="time"
             value={form.endTime}
@@ -146,46 +216,43 @@ export default function EventFormFields({
           />
         </div>
         <p className="text-muted flex items-center gap-2 text-xs">
-          <Info className="size-4" />
-          All times use Africa/Cairo. This simple form supports same-day events.
+          <Info className="size-4 shrink-0" />
+          All times are converted to ISO 8601 timestamps in Africa/Cairo timezone.
         </p>
-        <Input
-          label="Venue name"
-          name="venue"
-          placeholder="Where is it happening?"
-          value={form.venue}
-          error={errors.venue}
-          onChange={(e) => updateField('venue', e.target.value)}
-        />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="city" className="mb-2 block text-sm font-medium">
-              City
-            </label>
-            <select
-              id="city"
-              value={form.city}
-              onChange={(e) => updateField('city', e.target.value)}
-              className="field"
-            >
-              <option>Cairo</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="area" className="mb-2 block text-sm font-medium">
-              Neighborhood
-            </label>
-            <select
-              id="area"
-              value={form.area}
-              onChange={(e) => updateField('area', e.target.value)}
-              className="field"
-            >
-              {['Zamalek', 'Downtown', 'Maadi', 'Nasr City', 'New Cairo'].map((area) => (
-                <option key={area}>{area}</option>
-              ))}
-            </select>
-          </div>
+        <div>
+          <label htmlFor="venueId" className="mb-2 block text-sm font-medium">
+            Venue
+          </label>
+          <select
+            id="venueId"
+            name="venueId"
+            className="field"
+            disabled={catalogLoading}
+            value={form.venueId}
+            aria-invalid={!!errors.venueId}
+            aria-describedby={errors.venueId ? 'venueId-error' : undefined}
+            onChange={(e) => updateField('venueId', e.target.value)}
+          >
+            <option value="">
+              {catalogLoading ? 'Loading venues…' : 'Select a venue (required to publish)'}
+            </option>
+            {venues.map((venue) => (
+              <option key={venue.id} value={venue.id}>
+                {venue.name}
+                {venue.area ? ` — ${venue.area}, ${venue.city}` : ` — ${venue.city}`}
+              </option>
+            ))}
+          </select>
+          {errors.venueId && (
+            <p id="venueId-error" role="alert" className="text-danger mt-1 text-sm">
+              {errors.venueId}
+            </p>
+          )}
+          {!catalogLoading && venues.length === 0 && (
+            <p className="text-muted mt-1 text-xs">
+              No venues found yet. You can save as a draft now and assign a venue before publishing.
+            </p>
+          )}
         </div>
         <label className="flex items-center gap-3 pt-2 text-sm">
           <input
@@ -205,39 +272,44 @@ export default function EventFormFields({
         <div>
           <h2 className="text-2xl">A seat for everyone.</h2>
           <p className="text-muted mt-3 text-sm leading-6">
-            A simple theatre layout with a center aisle. The first two rows are VIP; the remaining
-            rows are Standard.
+            A theatre layout with a center aisle. Rows A and B are VIP; all remaining rows are
+            Standard. The backend automatically generates the seat grid from these dimensions.
           </p>
         </div>
         {seatingLocked && (
           <p className="text-amber rounded-lg bg-amber-50 p-3 text-xs leading-5">
-            This event has demo bookings, so its seating layout and ticket prices are fixed.
+            This event is already published, so its seating layout and ticket prices cannot be
+            changed.
           </p>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Input
-            label="Number of rows"
+            label="Number of rows (3–26)"
             name="rows"
             type="number"
             min="3"
             max="26"
             step="1"
-            value={form.rows || ''}
+            value={Number.isNaN(form.rows) ? '' : form.rows}
             error={errors.rows}
             disabled={seatingLocked}
-            onChange={(e) => updateField('rows', Number(e.target.value))}
+            onChange={(e) =>
+              updateField('rows', e.target.value === '' ? Number.NaN : Number(e.target.value))
+            }
           />
           <Input
-            label="Seats per row"
+            label="Seats per row (2–20)"
             name="columns"
             type="number"
             min="2"
             max="20"
             step="1"
-            value={form.columns || ''}
+            value={Number.isNaN(form.columns) ? '' : form.columns}
             error={errors.columns}
             disabled={seatingLocked}
-            onChange={(e) => updateField('columns', Number(e.target.value))}
+            onChange={(e) =>
+              updateField('columns', e.target.value === '' ? Number.NaN : Number(e.target.value))
+            }
           />
           <Input
             label="Standard ticket (EGP)"
@@ -245,11 +317,13 @@ export default function EventFormFields({
             type="number"
             min="1"
             max="10000"
-            step="1"
-            value={form.price || ''}
+            step="0.01"
+            value={Number.isNaN(form.price) ? '' : form.price}
             error={errors.price}
             disabled={seatingLocked}
-            onChange={(e) => updateField('price', Number(e.target.value))}
+            onChange={(e) =>
+              updateField('price', e.target.value === '' ? Number.NaN : Number(e.target.value))
+            }
           />
           <Input
             label="VIP ticket (EGP)"
@@ -257,11 +331,13 @@ export default function EventFormFields({
             type="number"
             min="1"
             max="10000"
-            step="1"
-            value={form.vipPrice || ''}
+            step="0.01"
+            value={Number.isNaN(form.vipPrice) ? '' : form.vipPrice}
             error={errors.vipPrice}
             disabled={seatingLocked}
-            onChange={(e) => updateField('vipPrice', Number(e.target.value))}
+            onChange={(e) =>
+              updateField('vipPrice', e.target.value === '' ? Number.NaN : Number(e.target.value))
+            }
           />
         </div>
         <div className="bg-canvas overflow-x-auto rounded-xl p-5">
@@ -269,21 +345,32 @@ export default function EventFormFields({
             <div className="bg-brand/15 text-brand mb-5 rounded-t-[50%] py-2 text-center text-[10px] font-semibold tracking-widest">
               STAGE
             </div>
-            {Array.from({ length: Math.min(26, Math.max(0, form.rows)) }, (_, row) => (
-              <div key={row} className="mb-1.5 flex items-center gap-1">
-                <span className="text-muted mr-1 w-4 text-[10px]">
-                  {String.fromCharCode(65 + row)}
-                </span>
-                {Array.from({ length: Math.min(20, Math.max(0, form.columns)) }, (_, column) => (
-                  <span
-                    key={column}
-                    className={`flex size-5 items-center justify-center rounded text-[9px] ${row < 2 ? 'bg-coral/25 text-[#8f3926]' : 'bg-brand/15 text-brand'} ${column === Math.ceil(form.columns / 2) ? 'ml-3' : ''}`}
-                  >
-                    {column + 1}
+            {Array.from(
+              { length: Math.min(26, Math.max(0, Number.isFinite(form.rows) ? form.rows : 0)) },
+              (_, row) => (
+                <div key={row} className="mb-1.5 flex items-center gap-1">
+                  <span className="text-muted mr-1 w-4 text-[10px]">
+                    {String.fromCharCode(65 + row)}
                   </span>
-                ))}
-              </div>
-            ))}
+                  {Array.from(
+                    {
+                      length: Math.min(
+                        20,
+                        Math.max(0, Number.isFinite(form.columns) ? form.columns : 0),
+                      ),
+                    },
+                    (_, column) => (
+                      <span
+                        key={column}
+                        className={`flex size-5 items-center justify-center rounded text-[9px] ${row < 2 ? 'bg-coral/25 text-[#8f3926]' : 'bg-brand/15 text-brand'} ${column === Math.ceil(form.columns / 2) ? 'ml-3' : ''}`}
+                      >
+                        {column + 1}
+                      </span>
+                    ),
+                  )}
+                </div>
+              ),
+            )}
           </div>
         </div>
         <div className="bg-mint text-brand flex items-center justify-between rounded-lg p-4 text-sm">
@@ -291,10 +378,18 @@ export default function EventFormFields({
             <Users className="size-4" />
             Total capacity
           </span>
-          <strong>{form.rows * form.columns} seats</strong>
+          <strong>
+            {Number.isFinite(form.rows) && Number.isFinite(form.columns)
+              ? Math.max(0, form.rows * form.columns)
+              : 0}{' '}
+            seats
+          </strong>
         </div>
         <p className="text-muted text-xs">
-          VIP: {2 * form.columns} seats · Standard: {Math.max(0, form.rows - 2) * form.columns}{' '}
+          VIP: {Number.isFinite(form.columns) ? Math.max(0, 2 * form.columns) : 0} seats · Standard:{' '}
+          {Number.isFinite(form.rows) && Number.isFinite(form.columns)
+            ? Math.max(0, (form.rows - 2) * form.columns)
+            : 0}{' '}
           seats
         </p>
       </div>
@@ -304,33 +399,46 @@ export default function EventFormFields({
     <div>
       <h2 className="mb-3 text-2xl">Ready for your big moment?</h2>
       <p className="text-muted mb-6 text-sm leading-6">
-        Take one last look. Publishing here adds the event to your local demo only.
+        Review your event details below. Saving creates or updates your event on the backend, and
+        publishing makes it live to attendees immediately.
       </p>
       <div className="relative mb-5 h-52 overflow-hidden rounded-xl">
         <Image
-          src={form.image}
+          src={previewImage}
           alt="Your event cover preview"
           fill
           sizes="600px"
           className="object-cover"
         />
       </div>
-      <h3 className="text-2xl">{form.title}</h3>
+      <h3 className="text-2xl">{form.title || 'Untitled event'}</h3>
       <p className="text-muted mt-3 mb-5 text-sm leading-6 whitespace-pre-line">
-        {form.description}
+        {form.description || 'No description added yet.'}
       </p>
       <div className="border-line space-y-4 border-t pt-5">
         {[
           {
-            label: 'Date & venue',
-            value: `${form.date ? formatDate(form.date, true) : 'No date'} · ${form.venue}`,
+            label: 'Date & time',
+            value:
+              form.date && form.time
+                ? `${formatDate(form.date, true)} · ${formatTime(form.time)} (Africa/Cairo)`
+                : 'Not set',
+          },
+          {
+            label: 'Venue',
+            value: selectedVenue
+              ? `${selectedVenue.name}${selectedVenue.area ? `, ${selectedVenue.area}` : ''}, ${selectedVenue.city}`
+              : 'No venue selected (required to publish)',
           },
           {
             label: 'Standard seats',
-            value: `${Math.max(0, form.rows - 2) * form.columns} × ${formatPrice(form.price)}`,
+            value: `${Math.max(0, form.rows - 2) * form.columns} × ${formatPrice(Number.isFinite(form.price) ? form.price : 0)}`,
           },
-          { label: 'VIP seats', value: `${2 * form.columns} × ${formatPrice(form.vipPrice)}` },
-          { label: 'Organizer', value: form.organizer },
+          {
+            label: 'VIP seats',
+            value: `${Math.max(0, 2 * form.columns)} × ${formatPrice(Number.isFinite(form.vipPrice) ? form.vipPrice : 0)}`,
+          },
+          { label: 'Organizer', value: organizerName },
         ].map((item) => (
           <div key={item.label} className="flex items-start gap-3">
             <CheckCircle2 className="text-brand mt-0.5 size-4 shrink-0" />
