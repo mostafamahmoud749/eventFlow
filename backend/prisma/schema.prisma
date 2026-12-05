@@ -217,6 +217,8 @@ model Seat {
 
 model Booking {
   id             String        @id @default(uuid())
+  subtotal       Decimal       @db.Decimal(10, 2)
+  serviceFee     Decimal       @db.Decimal(10, 2)
   totalPrice     Decimal       @db.Decimal(10, 2)
   currency       String        @default("EGP")
   status         BookingStatus @default(PENDING)

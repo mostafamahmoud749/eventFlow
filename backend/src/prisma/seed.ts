@@ -6,11 +6,23 @@ import {
   type EventStatus,
   type Prisma,
   type Role,
-  type SeatStatus,
 } from '../generated/prisma/client.js';
 
 const DEMO_PASSWORD = 'Password123!';
 const BCRYPT_ROUNDS = 12;
+const SERVICE_FEE_BPS = 500; // 5.00%
+
+function piastersToDecimal(piasters: number): string {
+  return (piasters / 100).toFixed(2);
+}
+
+function parseSeatLabel(label: string): { row: string; number: number } {
+  const match = /^([A-Z])(\d+)$/.exec(label);
+  if (!match) {
+    throw new Error(`Invalid seat label in seed data: ${label}`);
+  }
+  return { row: match[1], number: Number(match[2]) };
+}
 
 function getCairoUtcOffset(date: Date): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -83,7 +95,6 @@ type SeedEvent = {
   accessible: boolean;
   status: EventStatus;
   bookedLabels?: string[];
-  heldLabels?: string[];
 };
 
 const SEED_USERS: SeedUser[] = [
@@ -250,7 +261,6 @@ function buildSeedEvents(): SeedEvent[] {
       accessible: true,
       status: 'PUBLISHED',
       bookedLabels: ['A4', 'A5', 'C6', 'E8', 'E9', 'F4'],
-      heldLabels: ['B3', 'D5', 'G7'],
       description:
         'An unforgettable evening of live jazz in the heart of Cairo. Join a handpicked ensemble of musicians from Egypt and beyond as they bring timeless classics and contemporary sounds to the beautiful Cairo Opera House. Settle into your seat, let the city slow down, and get lost in the music.',
     },
@@ -272,7 +282,6 @@ function buildSeedEvents(): SeedEvent[] {
       accessible: true,
       status: 'PUBLISHED',
       bookedLabels: ['A1', 'A2', 'C3', 'C4', 'D8', 'F10'],
-      heldLabels: ['B6', 'E5'],
       description:
         'Feel the energy of match night. Bring your friends for an evening of football, community, and unforgettable moments under the stadium lights.',
     },
@@ -294,7 +303,6 @@ function buildSeedEvents(): SeedEvent[] {
       accessible: true,
       status: 'PUBLISHED',
       bookedLabels: ['A2', 'C3'],
-      heldLabels: ['B4'],
       description:
         'Slow down, get your hands a little messy, and make something that is entirely yours. A beginner-friendly pottery workshop with a warm cup of coffee, all materials included, and plenty of guidance from local artists.',
     },
@@ -316,7 +324,6 @@ function buildSeedEvents(): SeedEvent[] {
       accessible: true,
       status: 'PUBLISHED',
       bookedLabels: ['A6', 'A7', 'B5', 'D4', 'D5'],
-      heldLabels: ['C8', 'E2'],
       description:
         'One stage, a city full of sound. Discover your next favorite artist at an intimate celebration of independent music, with live sets, good food, and even better company.',
     },
@@ -533,7 +540,10 @@ async function main() {
     const passwordHash = await hash(DEMO_PASSWORD, BCRYPT_ROUNDS);
 
     // 1. Seed users (idempotent upsert by email)
-    const usersByEmail = new Map<string, string>();
+    const usersByEmail = new Map<
+      string,
+      { id: string; name: string; email: string }
+    >();
     for (const user of SEED_USERS) {
       const record = await prisma.user.upsert({
         where: { email: user.email },
@@ -551,9 +561,9 @@ async function main() {
           city: user.city,
           bio: user.bio ?? null,
         },
-        select: { id: true, email: true },
+        select: { id: true, name: true, email: true },
       });
-      usersByEmail.set(record.email, record.id);
+      usersByEmail.set(record.email, record);
     }
 
     // 2. Seed categories (idempotent upsert by slug)
@@ -602,15 +612,22 @@ async function main() {
       venuesByKey.set(venue.key, record.id);
     }
 
-    // 4. Seed events, ticket classes, and seat grids
+    // 4. Seed events, ticket classes, seat grids, and confirmed sample bookings
+    const seedAttendee = usersByEmail.get('attendee@eventflow.dev');
+    if (!seedAttendee) {
+      throw new Error('Missing seeded attendee: attendee@eventflow.dev');
+    }
+
     const seedEvents = buildSeedEvents();
     let totalSeatsEnsured = 0;
+    let totalBookingsEnsured = 0;
 
     for (const item of seedEvents) {
-      const organizerId = usersByEmail.get(item.organizerEmail);
-      if (!organizerId) {
+      const organizer = usersByEmail.get(item.organizerEmail);
+      if (!organizer) {
         throw new Error(`Missing seeded organizer: ${item.organizerEmail}`);
       }
+      const organizerId = organizer.id;
 
       const categoryId = categoriesBySlug.get(item.categorySlug) ?? null;
       const venueId = item.venueKey
@@ -677,22 +694,19 @@ async function main() {
         select: { id: true },
       });
 
-      const bookedSet = new Set(item.bookedLabels ?? []);
-      const heldSet = new Set(item.heldLabels ?? []);
-
       const seats: Prisma.SeatCreateManyInput[] = [];
       for (let rowIndex = 0; rowIndex < item.rows; rowIndex++) {
         const row = String.fromCharCode(65 + rowIndex);
         const ticketClassId = rowIndex < 2 ? vipClass.id : standardClass.id;
 
         for (let number = 1; number <= item.columns; number++) {
-          const label = `${row}${number}`;
-          const status: SeatStatus = bookedSet.has(label)
-            ? 'BOOKED'
-            : heldSet.has(label)
-              ? 'HELD'
-              : 'AVAILABLE';
-          seats.push({ eventId: event.id, row, number, ticketClassId, status });
+          seats.push({
+            eventId: event.id,
+            row,
+            number,
+            ticketClassId,
+            status: 'AVAILABLE',
+          });
         }
       }
 
@@ -702,6 +716,141 @@ async function main() {
       });
 
       totalSeatsEnsured += seats.length;
+
+      if (item.bookedLabels && item.bookedLabels.length > 0) {
+        const idempotencyKey = `seed-booking:${item.slug}`;
+        const existingBooking = await prisma.booking.findUnique({
+          where: {
+            userId_idempotencyKey: {
+              userId: seedAttendee.id,
+              idempotencyKey,
+            },
+          },
+          select: { id: true },
+        });
+
+        if (existingBooking) {
+          totalBookingsEnsured += 1;
+        } else {
+          const parsedLabels = item.bookedLabels.map(parseSeatLabel);
+          const created = await prisma.$transaction(async (tx) => {
+            const targetSeats = await tx.seat.findMany({
+              where: {
+                eventId: event.id,
+                status: 'AVAILABLE',
+                currentBookingId: null,
+                OR: parsedLabels.map(({ row, number }) => ({ row, number })),
+              },
+              include: {
+                ticketClass: { select: { price: true } },
+              },
+              orderBy: { id: 'asc' },
+            });
+
+            if (targetSeats.length === 0) {
+              return false;
+            }
+
+            const subtotalPiasters = targetSeats.reduce(
+              (sum, seat) =>
+                sum + Math.round(Number(seat.ticketClass.price) * 100),
+              0,
+            );
+            const serviceFeePiasters = Math.round(
+              (subtotalPiasters * SERVICE_FEE_BPS) / 10_000,
+            );
+            const totalPiasters = subtotalPiasters + serviceFeePiasters;
+
+            const subtotal = piastersToDecimal(subtotalPiasters);
+            const serviceFee = piastersToDecimal(serviceFeePiasters);
+            const totalPrice = piastersToDecimal(totalPiasters);
+            const now = new Date();
+
+            const booking = await tx.booking.create({
+              data: {
+                userId: seedAttendee.id,
+                eventId: event.id,
+                status: 'CONFIRMED',
+                subtotal,
+                serviceFee,
+                totalPrice,
+                currency: 'EGP',
+                expiresAt: now,
+                idempotencyKey,
+                attendeeName: seedAttendee.name,
+                attendeeEmail: seedAttendee.email,
+              },
+              select: { id: true },
+            });
+
+            const bookingSeats = await tx.bookingSeat.createManyAndReturn({
+              data: targetSeats.map((seat) => ({
+                bookingId: booking.id,
+                seatId: seat.id,
+                unitPrice: seat.ticketClass.price,
+              })),
+              select: { id: true, seatId: true },
+            });
+
+            const seatById = new Map(targetSeats.map((seat) => [seat.id, seat]));
+
+            await tx.ticket.createMany({
+              data: bookingSeats.map((bs) => {
+                const seat = seatById.get(bs.seatId)!;
+                return {
+                  bookingSeatId: bs.id,
+                  qrCode: `EF-SEED-${item.slug.toUpperCase()}-${seat.row}${seat.number}`,
+                  status: 'VALID',
+                };
+              }),
+            });
+
+            await tx.payment.create({
+              data: {
+                bookingId: booking.id,
+                amount: totalPrice,
+                currency: 'EGP',
+                status: 'SUCCESS',
+                provider: 'seed',
+                transactionId: `seed-tx:${item.slug}`,
+              },
+            });
+
+            await tx.bookingEvent.createMany({
+              data: [
+                {
+                  bookingId: booking.id,
+                  action: 'CREATED',
+                  metadata: { source: 'seed', seatCount: targetSeats.length },
+                },
+                {
+                  bookingId: booking.id,
+                  action: 'CONFIRMED',
+                  metadata: { source: 'seed', provider: 'seed' },
+                },
+              ],
+            });
+
+            await tx.seat.updateMany({
+              where: {
+                id: { in: targetSeats.map((seat) => seat.id) },
+                status: 'AVAILABLE',
+                currentBookingId: null,
+              },
+              data: {
+                status: 'BOOKED',
+                currentBookingId: booking.id,
+              },
+            });
+
+            return true;
+          });
+
+          if (created) {
+            totalBookingsEnsured += 1;
+          }
+        }
+      }
     }
 
     console.log('Seed completed successfully:');
@@ -712,6 +861,7 @@ async function main() {
       `- Events: ${seedEvents.length} (${seedEvents.filter((e) => e.status === 'PUBLISHED').length} published, ${seedEvents.filter((e) => e.status === 'DRAFT').length} drafts, ${seedEvents.filter((e) => e.status === 'CANCELLED').length} cancelled)`,
     );
     console.log(`- Seats ensured: ${totalSeatsEnsured}`);
+    console.log(`- Confirmed sample bookings ensured: ${totalBookingsEnsured}`);
     console.log('');
     console.log('Demo accounts (password for all: Password123!):');
     console.log('  ORGANIZER: organizer@eventflow.dev (Nile Live)');
