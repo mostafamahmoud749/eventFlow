@@ -3,7 +3,10 @@ import Button from '@/components/common/Button';
 
 export default function SearchBar() {
   return (
-    <form action="/events" className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] lg:grid-cols-[minmax(0,1fr)_160px_170px_auto]">
+    <form
+      action="/events"
+      className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] lg:grid-cols-[minmax(0,1fr)_160px_170px_auto]"
+    >
       <label className="border-line flex min-h-12 min-w-0 items-center gap-3 rounded-lg border bg-white px-4 sm:col-span-3 lg:col-span-1">
         <Search className="text-muted size-5 shrink-0" />
         <input
@@ -16,7 +19,10 @@ export default function SearchBar() {
       <label className="border-line flex items-center gap-2 rounded-lg border bg-white px-3">
         <MapPin className="text-muted size-4 shrink-0" />
         <select name="city" aria-label="City" className="min-h-12 w-full bg-transparent text-sm">
-          <option>Cairo</option>
+          <option value="">All cities</option>
+          <option value="Cairo">Cairo</option>
+          <option value="Giza">Giza</option>
+          <option value="Alexandria">Alexandria</option>
         </select>
       </label>
       <label className="border-line flex items-center gap-2 rounded-lg border bg-white px-3">
