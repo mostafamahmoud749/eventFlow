@@ -90,8 +90,17 @@ export class SeatsService {
     }));
 
     const classById = new Map(ticketClasses.map((tc) => [tc.id, tc]));
-    const seatSummary = await this.seatSummary(eventDetails.id);
+    const seatSummary = {
+      total: eventDetails.seats.length,
+      available: 0,
+      held: 0,
+      booked: 0,
+    };
     const seats = eventDetails.seats.map((seat) => {
+      if (seat.status === 'AVAILABLE') seatSummary.available++;
+      else if (seat.status === 'HELD') seatSummary.held++;
+      else if (seat.status === 'BOOKED') seatSummary.booked++;
+
       const tc = classById.get(seat.ticketClassId);
       return {
         id: seat.id,
