@@ -15,6 +15,9 @@ import { Env } from '../config/env.schema.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { RefreshDto } from './dto/refresh.dto.js';
 
+const DUMMY_PASSWORD_HASH =
+  '$2b$12$ZwYiI7OM5oDUa2wG35bMVe/BlXdupZYH31rtFdT5xqYAJEK2oLA7C';
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -89,12 +92,14 @@ export class AuthService {
       },
     });
 
-    if (!user) throw new UnauthorizedException('Invalid email or password');
+    const isValidPassword = await compare(
+      password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
 
-    const isValidPassword = await compare(password, user.passwordHash);
-
-    if (!isValidPassword)
+    if (!user || !isValidPassword) {
       throw new UnauthorizedException('Invalid email or password');
+    }
 
     const payload = {
       sub: user.id,
