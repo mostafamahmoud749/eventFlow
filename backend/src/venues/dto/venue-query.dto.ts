@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageSchema } from '../../common/dto/pagination.dto.js';
 
 const optionalFilter = z
   .string()
@@ -11,7 +12,7 @@ export const venueQuerySchema = z.object({
   city: optionalFilter,
   area: optionalFilter,
   search: optionalFilter,
-  page: z.coerce.number().int().min(1).default(1),
+  page: pageSchema,
 });
 
 export type VenueQueryDto = z.infer<typeof venueQuerySchema>;

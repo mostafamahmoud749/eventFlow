@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  emptyToUndefined,
+  limitSchema,
+  pageSchema,
+} from '../../common/dto/pagination.dto.js';
 import { isoDateTimeSchema } from './create-event.dto.js';
 
 const optionalStringFilter = z
@@ -7,9 +12,6 @@ const optionalStringFilter = z
   .max(100, 'Filter value must be at most 100 characters')
   .transform((value) => (value.length > 0 ? value : undefined))
   .optional();
-
-const emptyToUndefined = (value: unknown) =>
-  value === '' || value === undefined ? undefined : value;
 
 const optionalDateFilter = z.preprocess(
   emptyToUndefined,
@@ -49,8 +51,8 @@ export const eventQuerySchema = z
         .enum(['recommended', 'date', 'price-low', 'price-high'])
         .default('recommended'),
     ),
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(50).default(20),
+    page: pageSchema,
+    limit: limitSchema,
   })
   .superRefine((data, ctx) => {
     if (data.from && data.to && data.from > data.to) {
