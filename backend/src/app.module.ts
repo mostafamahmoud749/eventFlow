@@ -8,6 +8,7 @@ import { CategoriesModule } from './categories/categories.module.js';
 import { VenuesModule } from './venues/venues.module.js';
 import { EventsModule } from './events/events.module.js';
 import { SeatsModule } from './seats/seats.module.js';
+import { HoldsModule } from './holds/holds.module.js';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { SeatsModule } from './seats/seats.module.js';
     VenuesModule,
     EventsModule,
     SeatsModule,
+    HoldsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
