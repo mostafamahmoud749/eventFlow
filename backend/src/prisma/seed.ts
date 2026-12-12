@@ -792,7 +792,9 @@ async function main() {
               select: { id: true, seatId: true },
             });
 
-            const seatById = new Map(targetSeats.map((seat) => [seat.id, seat]));
+            const seatById = new Map(
+              targetSeats.map((seat) => [seat.id, seat]),
+            );
 
             await tx.ticket.createMany({
               data: bookingSeats.map((bs) => {
