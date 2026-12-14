@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { Prisma } from '../generated/prisma/client.js';
+import type { IdempotencyExecuteParams, IdempotencyResult } from './types/exec.js';
 
 @Injectable()
 export class IdempotencyService {
@@ -24,7 +26,7 @@ export class IdempotencyService {
   }
 
   hashPayload(payload: unknown): string {
-    const serialized = JSON.stringify(this.canonicalize(payload));
-    return createHash('sha256').update(serialized).digest('hex') ?? 'null';
+    const serialized = JSON.stringify(this.canonicalize(payload)) ?? 'null';
+    return createHash('sha256').update(serialized).digest('hex');
   }
 }
