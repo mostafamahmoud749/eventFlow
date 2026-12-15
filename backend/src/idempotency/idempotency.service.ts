@@ -155,9 +155,7 @@ export class IdempotencyService {
         await this.prisma.idempotencyRecord.deleteMany({
           where: { id: recordId, status: 'PROCESSING' },
         });
-      } catch {
-        // Preserve the original handler error if cleanup fails.
-      }
+      } catch {}
       throw error;
     }
   }
