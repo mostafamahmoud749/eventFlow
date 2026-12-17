@@ -329,6 +329,7 @@ model IdempotencyRecord {
   status       IdempotencyStatus @default(PROCESSING)
   statusCode   Int?
   responseBody Json?
+  lockedUntil  DateTime?
   expiresAt    DateTime
 
   createdAt DateTime @default(now())

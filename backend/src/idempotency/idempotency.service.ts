@@ -12,6 +12,9 @@ import type {
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const PROCESSING_LEASE_MS = 60 * 1000;
+const TX_TIMEOUT_MS = 15 * 1000;
+const TX_MAX_WAIT_MS = 5 * 1000;
 
 @Injectable()
 export class IdempotencyService {
@@ -49,21 +52,25 @@ export class IdempotencyService {
     const { userId, key, endpoint, payload, statusCode } = params;
     const requestHash = this.hashPayload(payload);
 
-    let claimedRecord: { id: string } | null = null;
+    let claimedRecord: { id: string; lockedUntil: Date } | null = null;
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        claimedRecord = await this.prisma.idempotencyRecord.create({
+        const nowMs = Date.now();
+        const lockedUntil = new Date(nowMs + PROCESSING_LEASE_MS);
+        const created = await this.prisma.idempotencyRecord.create({
           data: {
             key,
             userId,
             endpoint,
             requestHash,
             status: 'PROCESSING',
-            expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+            lockedUntil,
+            expiresAt: new Date(nowMs + IDEMPOTENCY_TTL_MS),
           },
           select: { id: true },
         });
+        claimedRecord = { id: created.id, lockedUntil };
         break;
       } catch (error) {
         if (
@@ -115,6 +122,33 @@ export class IdempotencyService {
           throw new ConflictException('Please retry your request');
         }
 
+        if (existing.status === 'PROCESSING') {
+          if (existing.lockedUntil && existing.lockedUntil > now) {
+            throw new ConflictException(
+              'Request with this Idempotency-Key is already in progress',
+            );
+          }
+
+          const nextLockedUntil = new Date(now.getTime() + PROCESSING_LEASE_MS);
+          const taken = await this.prisma.idempotencyRecord.updateMany({
+            where: {
+              id: existing.id,
+              status: 'PROCESSING',
+              lockedUntil: existing.lockedUntil,
+            },
+            data: {
+              lockedUntil: nextLockedUntil,
+            },
+          });
+
+          if (taken.count === 1) {
+            claimedRecord = { id: existing.id, lockedUntil: nextLockedUntil };
+            break;
+          }
+
+          if (attempt === 0) continue;
+        }
+
         throw new ConflictException(
           'Request with this Idempotency-Key is already in progress',
         );
@@ -127,23 +161,40 @@ export class IdempotencyService {
       );
     }
 
-    const recordId = claimedRecord.id;
+    const { id: recordId, lockedUntil } = claimedRecord;
 
     try {
-      const data = await this.prisma.$transaction(async (tx) => {
-        const result = await handler(tx);
+      const data = await this.prisma.$transaction(
+        async (tx) => {
+          const result = await handler(tx);
 
-        await tx.idempotencyRecord.update({
-          where: { id: recordId },
-          data: {
-            status: 'COMPLETED',
-            statusCode,
-            responseBody: result,
-          },
-        });
+          const updated = await tx.idempotencyRecord.updateMany({
+            where: {
+              id: recordId,
+              status: 'PROCESSING',
+              lockedUntil,
+            },
+            data: {
+              status: 'COMPLETED',
+              statusCode,
+              responseBody: result,
+              lockedUntil: null,
+            },
+          });
 
-        return result;
-      });
+          if (updated.count !== 1) {
+            throw new ConflictException(
+              'Idempotency lease lost; please retry your request',
+            );
+          }
+
+          return result;
+        },
+        {
+          timeout: TX_TIMEOUT_MS,
+          maxWait: TX_MAX_WAIT_MS,
+        },
+      );
 
       return {
         data,
@@ -153,7 +204,11 @@ export class IdempotencyService {
     } catch (error) {
       try {
         await this.prisma.idempotencyRecord.deleteMany({
-          where: { id: recordId, status: 'PROCESSING' },
+          where: {
+            id: recordId,
+            status: 'PROCESSING',
+            lockedUntil,
+          },
         });
       } catch {}
       throw error;
