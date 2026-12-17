@@ -16,7 +16,7 @@ Production-oriented NestJS backend for **Event Flow**, focused on concurrency-sa
 - **Payment:** `1:N` with `Booking` (allows retry after a failed card); at most one `SUCCESS` per booking enforced in-transaction (+ partial unique index in Phase 6 migration SQL).
 - **Ticket:** One per `BookingSeat`, unique `qrCode`, `checkedInAt?`.
 - **Refund / BookingEvent:** Refunds per payment (`RefundStatus` enum); append-only booking audit log (`BookingEventAction` enum + `metadata` JSON).
-- **IdempotencyRecord:** Primary idempotency mechanism — `@@unique([userId, key, endpoint])`, `requestHash` (detects key reuse with a different payload → 422), `status` (`PROCESSING | COMPLETED | FAILED`), cached `statusCode` + `responseBody` for replay, `expiresAt` for cleanup.
+- **IdempotencyRecord:** Primary idempotency mechanism — `@@unique([userId, key, endpoint])`, `requestHash` (detects key reuse with a different payload → 422), `status` (`PROCESSING | COMPLETED`; `FAILED` enum value unused), `lockedUntil` (short processing lease for crash recovery), cached `statusCode` + `responseBody` for replay, `expiresAt` for cleanup. Only successful (2xx) responses are cached: if the handler throws (e.g., 409 seat taken, 400 event not published), the transaction rolls back and the `PROCESSING` claim is deleted so the client can retry with the same key once conditions change without replaying stale errors.
 - **Money:** All amounts are `Decimal(10, 2)`, default currency `EGP`.
 - **Delete rules:** Financial/booking relations and event catalog links (`Event → Category / Venue / User`) use `onDelete: Restrict`. `Seat → TicketClass` uses `NoAction` so event deletion cascades cleanly.
 

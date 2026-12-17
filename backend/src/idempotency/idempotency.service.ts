@@ -114,14 +114,6 @@ export class IdempotencyService {
           };
         }
 
-        if (existing.status === 'FAILED') {
-          await this.prisma.idempotencyRecord.deleteMany({
-            where: { id: existing.id, status: 'FAILED' },
-          });
-          if (attempt === 0) continue;
-          throw new ConflictException('Please retry your request');
-        }
-
         if (existing.status === 'PROCESSING') {
           if (existing.lockedUntil && existing.lockedUntil > now) {
             throw new ConflictException(
