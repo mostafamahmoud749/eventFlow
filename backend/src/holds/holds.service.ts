@@ -7,7 +7,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { CreateHoldDto } from './dto/create-hold.dto.js';
+import {
+  MAX_SEATS_PER_USER_PER_EVENT,
+  type CreateHoldDto,
+} from './dto/create-hold.dto.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { Prisma, type SeatStatus } from '../generated/prisma/client.js';
 
@@ -37,6 +40,12 @@ export class HoldsService {
           select: { name: true, email: true },
         });
         if (!user) throw new UnauthorizedException('User not found');
+
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(
+            hashtextextended(${`hold:${userId}:${eventId}`}, 0)
+          )
+        `;
 
         const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
 
@@ -69,6 +78,24 @@ export class HoldsService {
         if (event.startsAt <= now) {
           throw new BadRequestException(
             'Cannot hold seats for an event that has already started',
+          );
+        }
+
+        const alreadyHeld = await tx.seat.count({
+          where: {
+            eventId,
+            status: 'HELD',
+            currentBooking: {
+              userId,
+              status: 'PENDING',
+              expiresAt: { gt: now },
+            },
+          },
+        });
+
+        if (alreadyHeld + sortedSeatIds.length > MAX_SEATS_PER_USER_PER_EVENT) {
+          throw new ConflictException(
+            `You can hold at most ${MAX_SEATS_PER_USER_PER_EVENT} seats for this event`,
           );
         }
 
