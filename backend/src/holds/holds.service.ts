@@ -179,6 +179,10 @@ export class HoldsService {
           },
         });
 
+        const orderedSeats = [...seats].sort(
+          (a, b) => a.row.localeCompare(b.row) || a.number - b.number,
+        );
+
         return {
           id: booking.id,
           eventId: booking.eventId,
@@ -190,7 +194,7 @@ export class HoldsService {
           currency: booking.currency,
           attendeeName: booking.attendeeName,
           attendeeEmail: booking.attendeeEmail,
-          seats: seats.map((seat) => {
+          seats: orderedSeats.map((seat) => {
             const tc = classById.get(seat.ticketClassId)!;
             return {
               id: seat.id,
