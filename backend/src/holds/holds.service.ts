@@ -40,7 +40,18 @@ export class HoldsService {
 
         const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
 
-        const event = await tx.event.findUnique({
+        const lockedEvent = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id
+          FROM "Event"
+          WHERE id = ${eventId}
+          FOR SHARE
+        `;
+
+        if (lockedEvent.length === 0) {
+          throw new NotFoundException('Event not found');
+        }
+
+        const event = await tx.event.findUniqueOrThrow({
           where: { id: eventId },
           include: {
             ticketClasses: {
@@ -49,12 +60,11 @@ export class HoldsService {
           },
         });
 
-        if (!event) throw new NotFoundException('Event not found');
-
-        if (event?.status !== 'PUBLISHED')
+        if (event.status !== 'PUBLISHED') {
           throw new BadRequestException(
             'Cannot hold seats for an event that is not published',
           );
+        }
 
         if (event.startsAt <= now) {
           throw new BadRequestException(
