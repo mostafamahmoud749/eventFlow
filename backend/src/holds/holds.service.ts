@@ -14,12 +14,65 @@ import {
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { Prisma, type SeatStatus } from '../generated/prisma/client.js';
 
+const HOLD_INCLUDE = {
+  bookingSeats: {
+    select: {
+      unitPrice: true,
+      seat: {
+        select: {
+          id: true,
+          row: true,
+          number: true,
+          status: true,
+          ticketClassId: true,
+          ticketClass: {
+            select: { name: true },
+          },
+        },
+      },
+    },
+    orderBy: [
+      { seat: { row: 'asc' as const } },
+      { seat: { number: 'asc' as const } },
+    ],
+  },
+} satisfies Prisma.BookingInclude;
+
+type HoldWithRelations = Prisma.BookingGetPayload<{
+  include: typeof HOLD_INCLUDE;
+}>;
+
 @Injectable()
 export class HoldsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly idempotencyService: IdempotencyService,
   ) {}
+
+  private serializeHold(hold: HoldWithRelations) {
+    return {
+      id: hold.id,
+      eventId: hold.eventId,
+      status: hold.status,
+      expiresAt: hold.expiresAt.toISOString(),
+      subtotal: Number(hold.subtotal),
+      serviceFee: Number(hold.serviceFee),
+      totalPrice: Number(hold.totalPrice),
+      currency: hold.currency,
+      attendeeName: hold.attendeeName,
+      attendeeEmail: hold.attendeeEmail,
+      seats: hold.bookingSeats.map(({ unitPrice, seat }) => ({
+        id: seat.id,
+        row: seat.row,
+        number: seat.number,
+        label: `${seat.row}${seat.number}`,
+        ticketClassId: seat.ticketClassId,
+        tier: seat.ticketClass.name,
+        price: Number(unitPrice),
+        status: seat.status,
+      })),
+    };
+  }
 
   async createHold(userId: string, key: string, payload: CreateHoldDto) {
     const { eventId, seatIds } = payload;
@@ -64,7 +117,7 @@ export class HoldsService {
           where: { id: eventId },
           include: {
             ticketClasses: {
-              select: { id: true, name: true, price: true },
+              select: { id: true, price: true },
             },
           },
         });
@@ -206,35 +259,12 @@ export class HoldsService {
           },
         });
 
-        const orderedSeats = [...seats].sort(
-          (a, b) => a.row.localeCompare(b.row) || a.number - b.number,
-        );
+        const saved = await tx.booking.findUniqueOrThrow({
+          where: { id: booking.id },
+          include: HOLD_INCLUDE,
+        });
 
-        return {
-          id: booking.id,
-          eventId: booking.eventId,
-          status: booking.status,
-          expiresAt: booking.expiresAt.toISOString(),
-          subtotal: subtotalCents / 100,
-          serviceFee: serviceFeeCents / 100,
-          totalPrice: totalCents / 100,
-          currency: booking.currency,
-          attendeeName: booking.attendeeName,
-          attendeeEmail: booking.attendeeEmail,
-          seats: orderedSeats.map((seat) => {
-            const tc = classById.get(seat.ticketClassId)!;
-            return {
-              id: seat.id,
-              row: seat.row,
-              number: seat.number,
-              label: `${seat.row}${seat.number}`,
-              ticketClassId: seat.ticketClassId,
-              tier: tc.name,
-              price: Number(tc.price),
-              status: 'HELD' as const,
-            };
-          }),
-        };
+        return this.serializeHold(saved);
       },
     );
 
