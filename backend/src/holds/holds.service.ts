@@ -12,7 +12,11 @@ import {
   type CreateHoldDto,
 } from './dto/create-hold.dto.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
-import { Prisma, type SeatStatus } from '../generated/prisma/client.js';
+import {
+  type BookingStatus,
+  Prisma,
+  type SeatStatus,
+} from '../generated/prisma/client.js';
 import type { HoldQueryDto } from './dto/hold-query.dto.js';
 
 const HOLD_INCLUDE = {
@@ -307,5 +311,68 @@ export class HoldsService {
     );
 
     return data;
+  }
+
+  async deleteHold(userId: string, holdId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const [hold] = await tx.$queryRaw<
+        { id: string; status: BookingStatus; expiresAt: Date }[]
+      >`
+        SELECT id, status, "expiresAt"
+        FROM "Booking"
+        WHERE id = ${holdId} AND "userId" = ${userId}
+        FOR UPDATE
+      `;
+
+      if (!hold) throw new NotFoundException('Hold not found');
+
+      if (hold.status === 'CANCELLED' || hold.status === 'EXPIRED') return;
+
+      if (hold.status === 'CONFIRMED') {
+        throw new ConflictException('Cannot release a confirmed booking');
+      }
+
+      const now = new Date();
+      const nextStatus = hold.expiresAt <= now ? 'EXPIRED' : 'CANCELLED';
+
+      const heldSeats = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id
+        FROM "Seat"
+        WHERE "currentBookingId" = ${holdId} AND status = 'HELD'
+        ORDER BY id ASC
+        FOR UPDATE
+      `;
+      const seatIds = heldSeats.map((seat) => seat.id);
+
+      await tx.booking.update({
+        where: { id: holdId },
+        data: { status: nextStatus },
+      });
+
+      if (seatIds.length > 0) {
+        await tx.seat.updateMany({
+          where: {
+            id: { in: seatIds },
+            currentBookingId: holdId,
+            status: 'HELD',
+          },
+          data: {
+            status: 'AVAILABLE',
+            currentBookingId: null,
+          },
+        });
+      }
+
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: holdId,
+          action: nextStatus,
+          metadata: {
+            seatIds,
+            releasedAt: now.toISOString(),
+          },
+        },
+      });
+    });
   }
 }
