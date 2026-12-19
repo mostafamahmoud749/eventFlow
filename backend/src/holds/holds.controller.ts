@@ -1,8 +1,17 @@
-import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { HoldsService } from './holds.service.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
-import { createHoldSchema } from './dto/create-hold.dto.js';
+import { createHoldSchema, normalizedUuidSchema } from './dto/create-hold.dto.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { CreateHoldDto } from './dto/create-hold.dto.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
@@ -21,6 +30,15 @@ export class HoldsController {
     @Query(new ZodValidationPipe(holdQuerySchema)) dto: HoldQueryDto,
   ) {
     return this.holdsService.getHolds(user.sub, dto);
+  }
+
+  @Get(':id')
+  @UseGuards(AuthGuard)
+  getHold(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', new ZodValidationPipe(normalizedUuidSchema('Invalid hold ID'))) holdId: string,
+  ) {
+    return this.holdsService.getHold(user.sub, holdId);
   }
 
   @Post()
