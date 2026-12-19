@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -14,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { EventsService } from './events.service.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
+import { normalizedUuidSchema } from '../common/dto/uuid.dto.js';
 import { eventQuerySchema } from './dto/event-query.dto.js';
 import type { EventQueryDto } from './dto/event-query.dto.js';
 import { idOrSlugSchema } from './dto/id-or-slug.dto.js';
@@ -28,6 +28,10 @@ import type { CreateEventDto } from './dto/create-event.dto.js';
 import { createEventSchema } from './dto/create-event.dto.js';
 import { updateEventSchema } from './dto/update-event.dto.js';
 import type { UpdateEventDto } from './dto/update-event.dto.js';
+
+const eventIdPipe = new ZodValidationPipe(
+  normalizedUuidSchema('Invalid event ID'),
+);
 
 @Controller('events')
 export class EventsController {
@@ -56,7 +60,7 @@ export class EventsController {
   @Roles('ADMIN', 'ORGANIZER')
   getMyEvent(
     @CurrentUser() user: JwtPayload,
-    @Param('id', ParseUUIDPipe) eventId: string,
+    @Param('id', eventIdPipe) eventId: string,
   ) {
     return this.eventsService.getMyEvent(user, eventId);
   }
@@ -82,7 +86,7 @@ export class EventsController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ORGANIZER', 'ADMIN')
   updateEvent(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', eventIdPipe) id: string,
     @CurrentUser() user: JwtPayload,
     @Body(new ZodValidationPipe(updateEventSchema)) dto: UpdateEventDto,
   ) {
@@ -93,7 +97,7 @@ export class EventsController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ORGANIZER', 'ADMIN')
   publishEvent(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', eventIdPipe) id: string,
     @CurrentUser() user: JwtPayload,
   ) {
     return this.eventsService.publishEvent(id, user);
@@ -103,7 +107,7 @@ export class EventsController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ORGANIZER', 'ADMIN')
   cancelEvent(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', eventIdPipe) id: string,
     @CurrentUser() user: JwtPayload,
   ) {
     return this.eventsService.cancelEvent(id, user);
@@ -114,7 +118,7 @@ export class EventsController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ORGANIZER', 'ADMIN')
   deleteEvent(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', eventIdPipe) id: string,
     @CurrentUser() user: JwtPayload,
   ) {
     return this.eventsService.deleteEvent(id, user);

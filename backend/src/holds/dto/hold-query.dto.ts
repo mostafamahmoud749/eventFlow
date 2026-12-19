@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { emptyToUndefined } from '../../common/dto/pagination.dto.js';
-import { normalizedUuidSchema } from './create-hold.dto.js';
+import { normalizedUuidSchema } from '../../common/dto/uuid.dto.js';
 
 export const holdQuerySchema = z.object({
   eventId: z.preprocess(

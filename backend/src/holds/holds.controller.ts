@@ -3,7 +3,6 @@ import {
   Controller,
   Get,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -11,7 +10,8 @@ import {
 import { HoldsService } from './holds.service.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
-import { createHoldSchema, normalizedUuidSchema } from './dto/create-hold.dto.js';
+import { normalizedUuidSchema } from '../common/dto/uuid.dto.js';
+import { createHoldSchema } from './dto/create-hold.dto.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { CreateHoldDto } from './dto/create-hold.dto.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
@@ -36,7 +36,8 @@ export class HoldsController {
   @UseGuards(AuthGuard)
   getHold(
     @CurrentUser() user: JwtPayload,
-    @Param('id', new ZodValidationPipe(normalizedUuidSchema('Invalid hold ID'))) holdId: string,
+    @Param('id', new ZodValidationPipe(normalizedUuidSchema('Invalid hold ID')))
+    holdId: string,
   ) {
     return this.holdsService.getHold(user.sub, holdId);
   }

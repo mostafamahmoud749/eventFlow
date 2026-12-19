@@ -1,10 +1,8 @@
 import { z } from 'zod';
+import { normalizedUuidSchema } from '../../common/dto/uuid.dto.js';
 
 export const MAX_SEATS_PER_HOLD = 10;
 export const MAX_SEATS_PER_USER_PER_EVENT = 10;
-
-export const normalizedUuidSchema = (message: string) =>
-  z.uuid(message).transform((value) => value.toLowerCase());
 
 export const createHoldSchema = z.object({
   eventId: normalizedUuidSchema('Invalid event ID'),

@@ -7,7 +7,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -16,6 +15,7 @@ import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
+import { normalizedUuidSchema } from '../common/dto/uuid.dto.js';
 import { createCategorySchema } from './dto/create-category.dto.js';
 
 @Controller('categories')
@@ -40,7 +40,13 @@ export class CategoriesController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ADMIN')
   @HttpCode(HttpStatus.NO_CONTENT)
-  deleteCategory(@Param('id', ParseUUIDPipe) id: string) {
+  deleteCategory(
+    @Param(
+      'id',
+      new ZodValidationPipe(normalizedUuidSchema('Invalid category ID')),
+    )
+    id: string,
+  ) {
     return this.categoriesService.deleteCategory(id);
   }
 }

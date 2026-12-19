@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizedUuidSchema } from '../../common/dto/uuid.dto.js';
 
 export const isoDateTimeSchema = z.iso
   .datetime({
@@ -53,8 +54,8 @@ export const eventFieldSchemas = {
   price: ticketPriceSchema,
   vipPrice: ticketPriceSchema,
   accessible: z.boolean(),
-  categoryId: z.uuid('Invalid category ID'),
-  venueId: z.uuid('Invalid venue ID'),
+  categoryId: normalizedUuidSchema('Invalid category ID'),
+  venueId: normalizedUuidSchema('Invalid venue ID'),
 };
 
 export const createEventSchema = z

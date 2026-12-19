@@ -9,7 +9,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -17,12 +16,17 @@ import {
 } from '@nestjs/common';
 import { VenuesService } from './venues.service.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
+import { normalizedUuidSchema } from '../common/dto/uuid.dto.js';
 import { venueQuerySchema } from './dto/venue-query.dto.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { createVenueSchema } from './dto/create-venue.dto.js';
 import type { CreateVenueDto } from './dto/create-venue.dto.js';
 import { updateVenueSchema } from './dto/update-venue.dto.js';
 import type { UpdateVenueDto } from './dto/update-venue.dto.js';
+
+const venueIdPipe = new ZodValidationPipe(
+  normalizedUuidSchema('Invalid venue ID'),
+);
 
 @Controller('venues')
 export class VenuesController {
@@ -36,7 +40,7 @@ export class VenuesController {
   }
 
   @Get(':id')
-  getVenue(@Param('id', ParseUUIDPipe) id: string) {
+  getVenue(@Param('id', venueIdPipe) id: string) {
     return this.venuesService.getVenue(id);
   }
 
@@ -53,7 +57,7 @@ export class VenuesController {
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ADMIN')
   updateVenue(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', venueIdPipe) id: string,
     @Body(new ZodValidationPipe(updateVenueSchema)) dto: UpdateVenueDto,
   ) {
     return this.venuesService.updateVenue(id, dto);
@@ -63,7 +67,7 @@ export class VenuesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('ADMIN')
-  deleteVenue(@Param('id', ParseUUIDPipe) id: string) {
+  deleteVenue(@Param('id', venueIdPipe) id: string) {
     return this.venuesService.deleteVenue(id);
   }
 }
