@@ -92,6 +92,26 @@ export class HoldsService {
     return holds.map((hold) => this.serializeHold(hold));
   }
 
+  async getHold(userId: string, holdId: string) {
+    const hold = await this.prisma.booking.findUnique({
+      where: {
+        userId,
+        id: holdId,
+      },
+      include: HOLD_INCLUDE,
+    });
+
+    if (!hold) throw new NotFoundException('Hold not found');
+
+    const serializedHold = this.serializeHold(hold);
+
+    if (hold.status === 'PENDING' && hold.expiresAt <= new Date()) {
+      return { ...serializedHold, status: 'EXPIRED' as const };
+    }
+
+    return serializedHold;
+  }
+
   async createHold(userId: string, key: string, payload: CreateHoldDto) {
     const { eventId, seatIds } = payload;
     const sortedSeatIds = [...new Set(seatIds)].sort();
