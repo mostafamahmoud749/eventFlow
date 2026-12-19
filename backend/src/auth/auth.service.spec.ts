@@ -60,7 +60,7 @@ describe('AuthService', () => {
   };
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
 
     const mocks = createPrismaMock();
     prisma = mocks.prisma;
@@ -100,6 +100,11 @@ describe('AuthService', () => {
       expect(result.refreshToken).toBeTruthy();
       expect(result.user).toEqual(sampleUser);
       expect(hash).toHaveBeenCalledWith('Password123!', 12);
+      expect(jwtService.signAsync).toHaveBeenCalledWith({
+        sub: sampleUser.id,
+        email: sampleUser.email,
+        role: sampleUser.role,
+      });
       expect(prisma.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           userId: sampleUser.id,
@@ -235,7 +240,7 @@ describe('AuthService', () => {
 
       await expect(
         service.refreshTokens({ refreshToken: 'unknown-token' }),
-      ).rejects.toThrow('Invalid refresh token');
+      ).rejects.toThrow(new UnauthorizedException('Invalid refresh token'));
     });
 
     it('throws UnauthorizedException without issuing new tokens when refresh token is expired', async () => {
@@ -250,7 +255,7 @@ describe('AuthService', () => {
 
       await expect(
         service.refreshTokens({ refreshToken: 'expired-token' }),
-      ).rejects.toThrow('Refresh token expired');
+      ).rejects.toThrow(new UnauthorizedException('Refresh token expired'));
       expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
   });

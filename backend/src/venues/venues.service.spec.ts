@@ -40,6 +40,19 @@ describe('VenuesService', () => {
   });
 
   describe('getVenues', () => {
+    it('omits optional filters when only page is provided', async () => {
+      prisma.venue.findMany.mockResolvedValue([sampleVenue]);
+
+      await service.getVenues({ page: 1 });
+
+      expect(prisma.venue.findMany).toHaveBeenCalledWith({
+        where: {},
+        orderBy: { name: 'asc' },
+        take: 20,
+        skip: 0,
+      });
+    });
+
     it('applies pagination and optional filters', async () => {
       prisma.venue.findMany.mockResolvedValue([sampleVenue]);
 

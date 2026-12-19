@@ -75,9 +75,9 @@ describe('CategoriesService', () => {
     it('throws ConflictException on duplicate category (P2002)', async () => {
       prisma.category.create.mockRejectedValue(createPrismaError('P2002'));
 
-      await expect(
-        service.createCategory({ name: 'Music' }),
-      ).rejects.toThrow(ConflictException);
+      await expect(service.createCategory({ name: 'Music' })).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 

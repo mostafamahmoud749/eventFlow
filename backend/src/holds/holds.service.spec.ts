@@ -175,6 +175,15 @@ describe('HoldsService', () => {
   });
 
   describe('getHold', () => {
+    it('returns the serialized hold with PENDING status when still active', async () => {
+      prisma.booking.findUnique.mockResolvedValue(makeHoldRecord());
+
+      const hold = await service.getHold('user-1', 'hold-1');
+
+      expect(hold.status).toBe('PENDING');
+      expect(hold.seats).toHaveLength(2);
+    });
+
     it('returns EXPIRED status on read when a PENDING hold has passed expiresAt', async () => {
       prisma.booking.findUnique.mockResolvedValue(
         makeHoldRecord({
@@ -233,6 +242,7 @@ describe('HoldsService', () => {
         },
         expect.any(Function),
       );
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       expect(tx.booking.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           subtotal: '300.50',
@@ -240,6 +250,12 @@ describe('HoldsService', () => {
           totalPrice: '315.53',
           idempotencyKey: 'idem-1',
         }),
+      });
+      expect(tx.bookingSeat.createMany).toHaveBeenCalledWith({
+        data: [
+          { bookingId: 'hold-1', seatId: 'seat-a', unitPrice: '100.50' },
+          { bookingId: 'hold-1', seatId: 'seat-b', unitPrice: '200.00' },
+        ],
       });
       expect(tx.seat.updateMany).toHaveBeenCalledWith({
         where: {
@@ -324,18 +340,30 @@ describe('HoldsService', () => {
 
     it('throws NotFoundException when seats are missing or belong to another event', async () => {
       tx.user.findUnique.mockResolvedValue({ name: 'M', email: 'm@e.com' });
+      tx.event.findUniqueOrThrow.mockResolvedValue(futureEvent);
+      tx.seat.count.mockResolvedValue(0);
+
+      // Seat belongs to another event
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: 'event-1' }])
         .mockResolvedValueOnce([
           { ...availableSeats[0], eventId: 'other-event' },
         ]);
-      tx.event.findUniqueOrThrow.mockResolvedValue(futureEvent);
-      tx.seat.count.mockResolvedValue(0);
-
       await expect(
         service.createHold('user-1', 'idem-1', {
           eventId: 'event-1',
           seatIds: ['seat-a'],
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+      // One of the requested seats does not exist
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'event-1' }])
+        .mockResolvedValueOnce([availableSeats[0]]);
+      await expect(
+        service.createHold('user-1', 'idem-1', {
+          eventId: 'event-1',
+          seatIds: ['seat-a', 'seat-missing'],
         }),
       ).rejects.toThrow(NotFoundException);
     });
@@ -354,6 +382,18 @@ describe('HoldsService', () => {
         service.createHold('user-1', 'idem-1', {
           eventId: 'event-1',
           seatIds: ['seat-a'],
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('throws ConflictException when seat updateMany updates fewer seats than requested', async () => {
+      setupValidCreateFlow();
+      tx.seat.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        service.createHold('user-1', 'idem-1', {
+          eventId: 'event-1',
+          seatIds: ['seat-a', 'seat-b'],
         }),
       ).rejects.toThrow(ConflictException);
     });
@@ -451,6 +491,28 @@ describe('HoldsService', () => {
           action: 'EXPIRED',
         }),
       });
+    });
+
+    it('skips seat updateMany when the hold has no currently held seats', async () => {
+      tx.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 'hold-1',
+            status: 'PENDING',
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        ])
+        .mockResolvedValueOnce([]);
+      tx.booking.update.mockResolvedValue({});
+      tx.bookingEvent.create.mockResolvedValue({});
+
+      await service.deleteHold('user-1', 'hold-1');
+
+      expect(tx.booking.update).toHaveBeenCalledWith({
+        where: { id: 'hold-1' },
+        data: { status: 'CANCELLED' },
+      });
+      expect(tx.seat.updateMany).not.toHaveBeenCalled();
     });
   });
 });

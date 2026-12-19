@@ -79,6 +79,9 @@ describe('SeatsService', () => {
         where: { eventId: 'event-1' },
       });
       expect(tx.seat.createMany).toHaveBeenCalledTimes(1);
+      expect(tx.seat.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.seat.createMany.mock.invocationCallOrder[0]!,
+      );
     });
   });
 

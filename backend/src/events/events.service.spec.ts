@@ -59,7 +59,12 @@ function makeEventRecord(overrides: Record<string, unknown> = {}) {
     categoryId: 'cat-1',
     venueId: 'venue-1',
     category: { id: 'cat-1', name: 'Music', slug: 'music' },
-    venue: { id: 'venue-1', name: 'Opera House', area: 'Zamalek', city: 'Cairo' },
+    venue: {
+      id: 'venue-1',
+      name: 'Opera House',
+      area: 'Zamalek',
+      city: 'Cairo',
+    },
     organizer: { id: 'org-1', name: 'Organizer' },
     ticketClasses: [
       { id: 'std-tc', name: 'Standard', price: '150.00' },
@@ -210,9 +215,9 @@ describe('EventsService', () => {
       });
 
       prisma.event.findUnique.mockResolvedValueOnce(null);
-      await expect(
-        service.getMyEvent(organizer, 'missing-id'),
-      ).rejects.toThrow(NotFoundException);
+      await expect(service.getMyEvent(organizer, 'missing-id')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -259,11 +264,15 @@ describe('EventsService', () => {
       });
     });
 
-    it('maps P2003 foreign-key failure to BadRequestException', async () => {
-      tx.event.create.mockRejectedValue(createPrismaError('P2003'));
-
+    it('maps P2003 to BadRequestException and P2002 to ConflictException', async () => {
+      tx.event.create.mockRejectedValueOnce(createPrismaError('P2003'));
       await expect(service.createEvent('org-1', createDto)).rejects.toThrow(
         BadRequestException,
+      );
+
+      tx.event.create.mockRejectedValueOnce(createPrismaError('P2002'));
+      await expect(service.createEvent('org-1', createDto)).rejects.toThrow(
+        ConflictException,
       );
     });
   });
@@ -297,6 +306,18 @@ describe('EventsService', () => {
       await expect(
         service.updateEvent('event-1', organizer, { price: 200 }),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('throws BadRequestException when endsAt is on or before startsAt', async () => {
+      const existing = makeEventRecord();
+      tx.$queryRaw.mockResolvedValue([{ id: existing.id }]);
+      tx.event.findUniqueOrThrow.mockResolvedValue(existing);
+
+      await expect(
+        service.updateEvent(existing.id, organizer, {
+          endsAt: existing.startsAt,
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('throws BadRequestException when updated VIP price is below Standard price', async () => {
@@ -358,21 +379,36 @@ describe('EventsService', () => {
       );
     });
 
-    it('rejects publishing when venue is missing or event is already published', async () => {
+    it('rejects publishing when prerequisites fail or event is already published', async () => {
       tx.$queryRaw.mockResolvedValue([{ id: 'event-1' }]);
+
       tx.event.findUniqueOrThrow.mockResolvedValueOnce(
         makeEventRecord({ venueId: null }),
       );
-      await expect(
-        service.publishEvent('event-1', organizer),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.publishEvent('event-1', organizer)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      tx.event.findUniqueOrThrow.mockResolvedValueOnce(
+        makeEventRecord({ description: null }),
+      );
+      await expect(service.publishEvent('event-1', organizer)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      tx.event.findUniqueOrThrow.mockResolvedValueOnce(
+        makeEventRecord({ startsAt: new Date(Date.now() - 60_000) }),
+      );
+      await expect(service.publishEvent('event-1', organizer)).rejects.toThrow(
+        BadRequestException,
+      );
 
       tx.event.findUniqueOrThrow.mockResolvedValueOnce(
         makeEventRecord({ status: 'PUBLISHED' }),
       );
-      await expect(
-        service.publishEvent('event-1', organizer),
-      ).rejects.toThrow(ConflictException);
+      await expect(service.publishEvent('event-1', organizer)).rejects.toThrow(
+        ConflictException,
+      );
     });
 
     it('cancels a published event and rejects cancelling a draft event', async () => {

@@ -246,5 +246,49 @@ describe('IdempotencyService', () => {
         }),
       );
     });
+
+    it('cleans up an expired idempotency record and retries successfully', async () => {
+      prisma.idempotencyRecord.create
+        .mockRejectedValueOnce(createPrismaError('P2002'))
+        .mockResolvedValueOnce({ id: 'rec-2' });
+      prisma.idempotencyRecord.findUnique.mockResolvedValue({
+        id: 'rec-expired',
+        requestHash: 'old-hash',
+        status: 'COMPLETED',
+        statusCode: HttpStatus.CREATED,
+        responseBody: { id: 'old-hold' },
+        lockedUntil: null,
+        expiresAt: new Date(Date.now() - 1_000),
+      });
+      prisma.idempotencyRecord.deleteMany.mockResolvedValue({ count: 1 });
+      tx.idempotencyRecord.updateMany.mockResolvedValue({ count: 1 });
+
+      const handler = vi.fn().mockResolvedValue({ id: 'new-hold' });
+
+      const result = await service.execute(baseParams, handler);
+
+      expect(prisma.idempotencyRecord.deleteMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'rec-expired' }),
+        }),
+      );
+      expect(result).toEqual({
+        data: { id: 'new-hold' },
+        statusCode: HttpStatus.CREATED,
+        replayed: false,
+      });
+    });
+
+    it('throws ConflictException when the PROCESSING lease is lost before commit', async () => {
+      prisma.idempotencyRecord.create.mockResolvedValue({ id: 'rec-1' });
+      tx.idempotencyRecord.updateMany.mockResolvedValue({ count: 0 });
+      prisma.idempotencyRecord.deleteMany.mockResolvedValue({ count: 0 });
+
+      const handler = vi.fn().mockResolvedValue({ id: 'hold-1' });
+
+      await expect(service.execute(baseParams, handler)).rejects.toThrow(
+        ConflictException,
+      );
+    });
   });
 });
