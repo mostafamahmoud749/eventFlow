@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { HoldsService } from './holds.service.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
@@ -7,10 +7,21 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { CreateHoldDto } from './dto/create-hold.dto.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
 import { IdempotencyKey } from '../common/decorators/idempotency-key.decorator.js';
+import { holdQuerySchema } from './dto/hold-query.dto.js';
+import type { HoldQueryDto } from './dto/hold-query.dto.js';
 
 @Controller('holds')
 export class HoldsController {
   constructor(private readonly holdsService: HoldsService) {}
+
+  @Get()
+  @UseGuards(AuthGuard)
+  getHolds(
+    @CurrentUser() user: JwtPayload,
+    @Query(new ZodValidationPipe(holdQuerySchema)) dto: HoldQueryDto,
+  ) {
+    return this.holdsService.getHolds(user.sub, dto);
+  }
 
   @Post()
   @UseGuards(AuthGuard)
