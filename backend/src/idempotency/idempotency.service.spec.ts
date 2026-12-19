@@ -115,7 +115,9 @@ describe('IdempotencyService', () => {
 
     it('replays cached response without calling handler when key is already COMPLETED with same payload', async () => {
       const cachedBody = { id: 'hold-1', status: 'PENDING' };
-      prisma.idempotencyRecord.create.mockRejectedValue(createPrismaError('P2002'));
+      prisma.idempotencyRecord.create.mockRejectedValue(
+        createPrismaError('P2002'),
+      );
       prisma.idempotencyRecord.findUnique.mockResolvedValue({
         id: 'rec-1',
         requestHash: service.hashPayload(baseParams.payload),
@@ -140,7 +142,9 @@ describe('IdempotencyService', () => {
     });
 
     it('throws 422 UnprocessableEntityException when same key is reused with a different payload', async () => {
-      prisma.idempotencyRecord.create.mockRejectedValue(createPrismaError('P2002'));
+      prisma.idempotencyRecord.create.mockRejectedValue(
+        createPrismaError('P2002'),
+      );
       prisma.idempotencyRecord.findUnique.mockResolvedValue({
         id: 'rec-1',
         requestHash: service.hashPayload({
@@ -163,7 +167,9 @@ describe('IdempotencyService', () => {
     });
 
     it('throws 409 ConflictException when an identical request is already in-flight', async () => {
-      prisma.idempotencyRecord.create.mockRejectedValue(createPrismaError('P2002'));
+      prisma.idempotencyRecord.create.mockRejectedValue(
+        createPrismaError('P2002'),
+      );
       prisma.idempotencyRecord.findUnique.mockResolvedValue({
         id: 'rec-1',
         requestHash: service.hashPayload(baseParams.payload),
@@ -184,7 +190,9 @@ describe('IdempotencyService', () => {
 
     it('takes over an expired PROCESSING lease and completes the request', async () => {
       const staleLock = new Date(Date.now() - 5_000);
-      prisma.idempotencyRecord.create.mockRejectedValue(createPrismaError('P2002'));
+      prisma.idempotencyRecord.create.mockRejectedValue(
+        createPrismaError('P2002'),
+      );
       prisma.idempotencyRecord.findUnique.mockResolvedValue({
         id: 'rec-1',
         requestHash: service.hashPayload(baseParams.payload),
