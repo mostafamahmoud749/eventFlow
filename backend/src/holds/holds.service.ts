@@ -13,6 +13,7 @@ import {
 } from './dto/create-hold.dto.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { Prisma, type SeatStatus } from '../generated/prisma/client.js';
+import type { HoldQueryDto } from './dto/hold-query.dto.js';
 
 const HOLD_INCLUDE = {
   bookingSeats: {
@@ -72,6 +73,23 @@ export class HoldsService {
         status: seat.status,
       })),
     };
+  }
+
+  async getHolds(userId: string, dto: HoldQueryDto) {
+    const { eventId } = dto;
+
+    const holds = await this.prisma.booking.findMany({
+      where: {
+        userId,
+        status: 'PENDING',
+        expiresAt: { gt: new Date() },
+        ...(eventId && { eventId }),
+      },
+      include: HOLD_INCLUDE,
+      orderBy: { expiresAt: 'asc' },
+    });
+
+    return holds.map((hold) => this.serializeHold(hold));
   }
 
   async createHold(userId: string, key: string, payload: CreateHoldDto) {
