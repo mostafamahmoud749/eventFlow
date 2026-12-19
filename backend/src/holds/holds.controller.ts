@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Post,
   Query,
@@ -50,5 +53,16 @@ export class HoldsController {
     @IdempotencyKey() idempotencyKey: string,
   ) {
     return this.holdsService.createHold(user.sub, idempotencyKey, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(AuthGuard)
+  deleteHold(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', new ZodValidationPipe(normalizedUuidSchema('Invalid hold ID')))
+    holdId: string,
+  ) {
+    return this.holdsService.deleteHold(user.sub, holdId);
   }
 }
