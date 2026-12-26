@@ -1,8 +1,11 @@
+import type { Env } from './../config/env.schema.js';
+import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
   ConflictException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -18,6 +21,14 @@ import {
   type SeatStatus,
 } from '../generated/prisma/client.js';
 import type { HoldQueryDto } from './dto/hold-query.dto.js';
+import { Queue } from 'bullmq';
+import { InjectQueue } from '@nestjs/bullmq';
+import {
+  HOLD_EXPIRY_JOB_NAME,
+  HOLD_EXPIRY_QUEUE,
+  type HoldExpiryJobData,
+  holdExpiryJobId,
+} from './holds.constants.js';
 
 const HOLD_INCLUDE = {
   bookingSeats: {
@@ -52,6 +63,9 @@ export class HoldsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly idempotencyService: IdempotencyService,
+    private readonly config: ConfigService<Env, true>,
+    @InjectQueue(HOLD_EXPIRY_QUEUE)
+    private readonly holdExpiryQueue: Queue<HoldExpiryJobData>,
   ) {}
 
   private serializeHold(hold: HoldWithRelations) {
@@ -119,8 +133,9 @@ export class HoldsService {
   async createHold(userId: string, key: string, payload: CreateHoldDto) {
     const { eventId, seatIds } = payload;
     const sortedSeatIds = [...new Set(seatIds)].sort();
+    const ttlMs = this.config.get('HOLD_TTL_SECONDS', { infer: true }) * 1000;
 
-    const { data } = await this.idempotencyService.execute(
+    const { data, replayed } = await this.idempotencyService.execute(
       {
         userId,
         key,
@@ -142,7 +157,7 @@ export class HoldsService {
           )
         `;
 
-        const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
+        const expiresAt = new Date(now.getTime() + ttlMs);
 
         const lockedEvent = await tx.$queryRaw<{ id: string }[]>`
           SELECT id
@@ -310,11 +325,29 @@ export class HoldsService {
       },
     );
 
+    if (!replayed) {
+      try {
+        await this.holdExpiryQueue.add(
+          HOLD_EXPIRY_JOB_NAME,
+          { bookingId: data.id },
+          {
+            delay: ttlMs,
+            jobId: holdExpiryJobId(data.id),
+          },
+        );
+      } catch (error) {
+        Logger.error(
+          `Failed to enqueue expiry job for hold ${data.id}`,
+          error instanceof Error ? error.stack : String(error),
+          HoldsService.name,
+        );
+      }
+    }
     return data;
   }
 
   async deleteHold(userId: string, holdId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    const released = await this.prisma.$transaction(async (tx) => {
       const [hold] = await tx.$queryRaw<
         { id: string; status: BookingStatus; expiresAt: Date }[]
       >`
@@ -326,7 +359,9 @@ export class HoldsService {
 
       if (!hold) throw new NotFoundException('Hold not found');
 
-      if (hold.status === 'CANCELLED' || hold.status === 'EXPIRED') return;
+      if (hold.status === 'CANCELLED' || hold.status === 'EXPIRED') {
+        return false;
+      }
 
       if (hold.status === 'CONFIRMED') {
         throw new ConflictException('Cannot release a confirmed booking');
@@ -373,6 +408,20 @@ export class HoldsService {
           },
         },
       });
+
+      return true;
     });
+
+    if (released) {
+      try {
+        await this.holdExpiryQueue.remove(holdExpiryJobId(holdId));
+      } catch (error) {
+        Logger.error(
+          `Failed to remove expiry job for hold ${holdId}`,
+          error instanceof Error ? error.stack : String(error),
+          HoldsService.name,
+        );
+      }
+    }
   }
 }
