@@ -1,132 +1,145 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# EventFlow Backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+NestJS + TypeScript + PostgreSQL + Prisma API powering **EventFlow**, built around concurrency-safe seat reservations, deterministic deadlock prevention, transactional idempotency, and database-enforced financial invariants.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+For deeper schema notes and design invariants, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Description
+---
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Core Engineering Highlights
 
-## Project setup
+1. **Pessimistic Locking & Deadlock Prevention ([`src/holds/holds.service.ts`](src/holds/holds.service.ts)):**
+   - Deduplicates and sorts requested seat IDs ascending before locking (`ORDER BY id ASC FOR UPDATE`) inside `prisma.$transaction`.
+   - Acquires `SELECT id FROM "Event" WHERE id = $1 FOR SHARE` before locking seats so an organizer cannot concurrently cancel or mutate an event mid-hold.
+   - Acquires a transaction-scoped advisory lock (`pg_advisory_xact_lock(hashtextextended(...))`) to prevent parallel requests from bypassing the 10-seat per-user-per-event hold limit.
+2. **Transactional Idempotency ([`src/idempotency/idempotency.service.ts`](src/idempotency/idempotency.service.ts)):**
+   - Enforces `Idempotency-Key` on `POST /holds`, scoped to `(userId, key, endpoint)`.
+   - Canonicalizes request payloads recursively and hashes with SHA-256 (`422 Unprocessable Entity` if reused with a different payload).
+   - Uses a 60-second `PROCESSING` lease (`lockedUntil`) with fenced compare-and-swap takeover for crash recovery.
+   - Commits the cached `2xx` response inside the same database transaction as the mutation; failed mutations roll back and delete the claim so callers can safely retry.
+3. **Database-Level Invariants ([`prisma/migrations/`](prisma/migrations/)):**
+   - `Booking_amounts_check`: enforces `subtotal >= 0`, `serviceFee >= 0`, and `totalPrice = subtotal + serviceFee` (`Decimal(10, 2)`, default currency `EGP`, 5% service fee computed in integer cents).
+   - `Seat_status_booking_check`: enforces `AVAILABLE` ↔ `currentBookingId IS NULL` and `HELD`/`BOOKED` ↔ `currentBookingId IS NOT NULL`.
+   - `onDelete: Restrict` on financial/catalog links and an append-only `BookingEvent` audit trail.
+4. **Hardened Auth & RBAC ([`src/auth/`](src/auth/)):**
+   - `bcrypt` password hashing (12 rounds) and login timing-leak mitigation (dummy bcrypt comparison when the email does not exist to prevent email enumeration).
+   - Atomic single-use SHA-256 refresh token rotation inside a database transaction (`POST /auth/refresh`).
+   - `AuthGuard` + `RolesGuard` supporting `ATTENDEE`, `ORGANIZER`, and `ADMIN`.
 
-```bash
-$ npm install
-```
+---
 
-## Compile and run the project
+## Local Setup
 
-```bash
-# development
-$ npm run start
+### Prerequisites
+- Node.js 22+ and npm
+- Docker & Docker Compose
 
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
-```
-
-## Run tests
+### Steps
 
 ```bash
-# unit tests
-$ npm run test
+# 1. Configure environment
+cp .env.example .env
 
-# e2e tests
-$ npm run test:e2e
+# 2. Start PostgreSQL 16
+docker compose up -d
 
-# test coverage
-$ npm run test:cov
+# 3. Install dependencies and generate Prisma client
+npm install
+npm run db:generate
+
+# 4. Apply migrations and seed sample data
+npx prisma migrate deploy
+npm run db:seed
+
+# 5. Start the API in watch mode
+npm run start:dev
 ```
 
-## Deployment
+The server starts on `http://localhost:3001` (validated via [`src/config/env.schema.ts`](src/config/env.schema.ts)).
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+### Environment Variables
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `NODE_ENV` | No | `development` | `development` \| `production` \| `test` |
+| `PORT` | No | `3001` | HTTP server port |
+| `DATABASE_URL` | **Yes** | — | PostgreSQL connection string |
+| `CORS_ORIGIN` | No | `http://localhost:3000` | Comma-separated allowed CORS origins |
+| `JWT_SECRET` | **Yes** | — | JWT signing secret (minimum 32 characters) |
+| `JWT_EXPIRES_IN_SECONDS` | No | `3600` | Access token TTL in seconds |
+| `REFRESH_TOKEN_EXPIRES_IN_SECONDS` | No | `604800` | Refresh token TTL in seconds (7 days) |
+
+### Seeded Local Accounts
+
+`npm run db:seed` is idempotent and creates sample categories, Cairo venues, published/draft events, seat grids, confirmed bookings, and accounts (all with password `Password123!`):
+
+| Role | Email |
+| --- | --- |
+| `ADMIN` | `admin@eventflow.dev` |
+| `ORGANIZER` | `organizer@eventflow.dev` |
+| `ATTENDEE` | `attendee@eventflow.dev` |
+
+---
+
+## Implemented API Endpoints
+
+### Auth
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/auth/register` | Public | Registers `ATTENDEE` or `ORGANIZER`, returns tokens + user |
+| `POST` | `/auth/login` | Public | `200 OK`; dummy-hash check mitigates user enumeration |
+| `POST` | `/auth/refresh` | Public | `200 OK`; atomic single-use SHA-256 refresh token rotation |
+| `POST` | `/auth/logout` | Public | `204 No Content`; revokes refresh token hash |
+| `GET` | `/auth/me` | Authenticated | Returns current user profile |
+
+### Categories & Venues
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/categories` | Public | List all categories |
+| `POST` | `/categories` | `ADMIN` | Create a category |
+| `DELETE` | `/categories/:id` | `ADMIN` | `204 No Content`; restricted if referenced by events |
+| `GET` | `/venues` | Public | List venues with optional filters |
+| `GET` | `/venues/:id` | Public | Venue detail |
+| `POST` | `/venues` | `ADMIN` | Create a venue |
+| `PATCH` | `/venues/:id` | `ADMIN` | Update a venue |
+| `DELETE` | `/venues/:id` | `ADMIN` | `204 No Content`; restricted if referenced by events |
+
+### Events & Seat Maps
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/events` | Public | Published events with search, category, date, price, city/area, accessibility, sort & pagination |
+| `GET` | `/events/:idOrSlug` | Public | Published event detail by UUID or slug |
+| `GET` | `/events/:eventId/seats` | Public | Live seat grid, ticket classes, and seat counts by UUID or slug |
+| `GET` | `/events/manage` | `ORGANIZER` \| `ADMIN` | Organizer's own events (all events for `ADMIN`) |
+| `GET` | `/events/manage/:id` | `ORGANIZER` \| `ADMIN` | Event detail + `seatSummary` |
+| `POST` | `/events` | `ORGANIZER` \| `ADMIN` | Creates `DRAFT` event, `Standard`/`VIP` ticket classes, and seat grid |
+| `PATCH` | `/events/:id` | `ORGANIZER` \| `ADMIN` | Updates event under `SELECT ... FOR UPDATE`; seat layout & prices can only be changed while `DRAFT` |
+| `PATCH` | `/events/:id/publish` | `ORGANIZER` \| `ADMIN` | Transitions `DRAFT` → `PUBLISHED` (requires future `startsAt`, venue, and description) |
+| `PATCH` | `/events/:id/cancel` | `ORGANIZER` \| `ADMIN` | Transitions `PUBLISHED` → `CANCELLED` |
+| `DELETE` | `/events/:id` | `ORGANIZER` \| `ADMIN` | `204 No Content`; only `DRAFT` events can be deleted |
+
+### Seat Holds
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/holds` | Authenticated | Requires `Idempotency-Key` header; locks seats (10-min TTL, max 10 seats per hold & per user/event) |
+| `GET` | `/holds` | Authenticated | Lists active `PENDING` holds for the current user (optional `?eventId=`) |
+| `GET` | `/holds/:id` | Authenticated | Hold detail (returns `EXPIRED` on read if `expiresAt` has passed) |
+| `DELETE` | `/holds/:id` | Authenticated | `204 No Content`; transactionally releases `HELD` seats back to `AVAILABLE` |
+
+---
+
+## Scripts & Testing
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+npm test              # Run 14 Vitest unit test suites (mocked Prisma)
+npm run test:watch    # Vitest in watch mode
+npm run test:cov      # Unit test coverage report
+npm run lint          # Type-aware Oxlint check
+npm run build         # Compile NestJS app to dist/
+npm run db:studio     # Open Prisma Studio
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
-```
-
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand:
-
-```bash
-$ npm install @nestjs/observe
-```
-
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+### Current Known Gaps (Tracked in Roadmap)
+- **Delayed hold expiration:** Redis + BullMQ delayed TTL jobs are next in Phase 5. Until that worker is wired, expired `PENDING` holds are surfaced as `EXPIRED` on `GET /holds/:id`, while their `Seat` rows remain `HELD` until released with `DELETE /holds/:id`.
+- **Checkout, payments & real-time updates:** Phases 6–7 (`POST /bookings/:id/pay`, ticket issuance, Socket.IO `seats:updated` broadcasts) are not implemented yet.
+- **Integration & concurrency tests:** Current tests are unit tests with mocked Prisma; real-PostgreSQL parallel hold-race, deadlock, idempotency replay, and expiry integration tests are scheduled for Phase 8 along with `/health`, rate limiting, and OpenAPI/Swagger docs.

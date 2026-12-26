@@ -1,79 +1,129 @@
 # EventFlow
 
-A frontend-only event discovery and ticketing portfolio project, built with Next.js 15 (App Router), React, TypeScript, Tailwind CSS v4, and Lucide React.
+An event discovery, organizer management, and seat-reservation platform built with a **NestJS, TypeScript, PostgreSQL, and Prisma** backend and a **Next.js (App Router)** frontend.
 
-## Run locally
+The backend focuses on real ticketing-system failure modes: concurrent seat selection, deadlock prevention, idempotent mutations, database-enforced invariants, and role-based access control.
+
+> **Status:** Actively in development. Auth, catalog, event/seat-map APIs, concurrency-safe seat holds, and transactional idempotency are implemented. Redis + BullMQ delayed hold expiry, checkout/ticket issuance, Socket.IO seat updates, real-PostgreSQL concurrency tests, and backend deployment are next (see [Roadmap](#roadmap)).
+
+---
+
+## Architecture Highlights
+
+- **Pessimistic seat locking & deadlock prevention:** `POST /holds` locks target seat rows inside a PostgreSQL transaction using sorted `ORDER BY id ASC FOR UPDATE`, acquires a `FOR SHARE` lock on the parent `Event` row to prevent concurrent event edits/cancellations, and uses transaction-scoped PostgreSQL advisory locks (`pg_advisory_xact_lock`) to enforce per-user active seat limits (max 10 seats per event).
+- **Transactional idempotency:** Mutations accepting `Idempotency-Key` run through `IdempotencyService`, which stores canonical SHA-256 request hashes (`422` on payload mismatch), uses a 60-second `PROCESSING` lease with fenced compare-and-swap takeover for crash recovery, and commits the cached `2xx` response atomically inside the same database transaction as the business mutation.
+- **Database-enforced invariants:** Financial math (`totalPrice = subtotal + serviceFee`, `Decimal(10, 2)`, integer-cent calculation) and seat ownership (`AVAILABLE` requires `currentBookingId IS NULL`; `HELD`/`BOOKED` requires `currentBookingId IS NOT NULL`) are enforced directly in PostgreSQL via `CHECK` constraints alongside `onDelete: Restrict` on financial relations and an append-only `BookingEvent` audit log.
+- **Hardened authentication & RBAC:** JWT access tokens with `AuthGuard` + `RolesGuard` (`ATTENDEE`, `ORGANIZER`, `ADMIN`), bcrypt password hashing (12 rounds), login timing-leak mitigation (dummy bcrypt hash comparison to prevent email enumeration), and atomic single-use SHA-256 refresh token rotation.
+- **Strict validation everywhere:** Zod v4 schemas validate HTTP bodies, params, query strings, and startup environment variables (`env.schema.ts` fails fast on boot).
+
+For the full schema design and transaction invariants, see [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md).
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **Backend** | Node.js, TypeScript (strict ESM), NestJS 12, PostgreSQL 16, Prisma 7 (`@prisma/adapter-pg`), Zod v4, JWT, bcrypt, Helmet |
+| **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Axios, Lucide React |
+| **Testing & Tooling** | Vitest, Oxlint, ESLint, Prettier, Docker Compose |
+
+---
+
+## Repository Structure
+
+```text
+eventFlow/
+├── backend/                  # NestJS + Prisma + PostgreSQL API
+│   ├── prisma/               # Prisma schema & SQL migrations (incl. CHECK constraints)
+│   ├── src/
+│   │   ├── auth/             # JWT auth, atomic refresh rotation, AuthGuard & RolesGuard
+│   │   ├── categories/       # Event categories CRUD
+│   │   ├── venues/           # Venues CRUD & filtering
+│   │   ├── events/           # Public catalog + organizer create/update/publish/cancel/delete
+│   │   ├── seats/            # Auto-generated tiered seat grids & live seat map API
+│   │   ├── holds/            # Concurrency-safe seat holds (POST/GET/DELETE /holds)
+│   │   ├── idempotency/      # Transactional Idempotency-Key engine with lease recovery
+│   │   ├── prisma/           # Global PrismaService + idempotent database seed
+│   │   ├── config/           # Zod-validated environment config
+│   │   └── common/           # ZodValidationPipe, UUID/pagination/idempotency DTOs
+│   ├── docker-compose.yml    # Local PostgreSQL 16 container
+│   ├── ARCHITECTURE.md       # Detailed schema, invariants, and phase checklist
+│   └── README.md             # Backend setup, endpoints, and testing guide
+└── frontend/                 # Next.js 15 web client
+    ├── app/                  # Public pages, seat map, checkout, account & organizer dashboard
+    ├── components/           # Feature UI components
+    ├── lib/api/              # Axios client with JWT refresh + API modules (auth, catalog, events, seats)
+    └── types/                # Shared TypeScript domain contracts
+```
+
+---
+
+## Quick Start (Local Full Stack)
+
+### Prerequisites
+- Node.js 22+ and npm
+- Docker & Docker Compose (for local PostgreSQL 16)
+
+### 1. Start PostgreSQL & the Backend API
 
 ```bash
+cd backend
+cp .env.example .env
+docker compose up -d
+npm install
+npm run db:generate
+npx prisma migrate deploy
+npm run db:seed
+npm run start:dev
+```
+
+The API listens on `http://localhost:3001`.  
+See [backend/README.md](backend/README.md) for the full endpoint reference, environment variables, and seeded accounts (`admin@eventflow.dev`, `organizer@eventflow.dev`, `attendee@eventflow.dev` — password: `Password123!`).
+
+### 2. Start the Frontend
+
+In a second terminal:
+
+```bash
+cd frontend
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000. No environment variables, backend, database, or account credentials are needed.
+Open `http://localhost:3000`. The frontend defaults to `NEXT_PUBLIC_API_URL=http://localhost:3001`.
 
-## Checks and static build
+> **Frontend integration note:** Authentication, categories/venues, public event discovery, seat map loading, and organizer event management (create, edit, publish, cancel) are wired to the local NestJS API. Holds/checkout UI wiring and live backend hosting are in progress.
+
+---
+
+## Running Checks & Tests
 
 ```bash
+# Backend
+cd backend
+npm test          # 14 Vitest unit test suites (mocked Prisma)
+npm run lint      # Oxlint (type-aware)
+npm run build     # NestJS production build
+
+# Frontend
+cd frontend
 npm run lint
 npm run typecheck
 npm run build
 ```
 
-Run these commands sequentially: Next.js regenerates route types during its build. Development uses `.next-dev/`, and production uses `.next/`, so a running preview cannot overwrite build manifests. `npm run build` exports the entire frontend into `out/`. Serve that folder with any static host supporting directory index files. For example, `python -m http.server 3000 --directory out`.
+---
 
-`npm run format` applies the same Prettier settings as Zamazon. No frontend test suite or testing dependency is included, as requested.
+## Roadmap
 
-## Pages
-
-| Route                                | Purpose                                                                 |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| `/`                                  | Home, featured events, categories, and search                           |
-| `/events`                            | Search, category/date/price/location filters, saved events, and sorting |
-| `/events/[id]`                       | Event details and ticket prices                                         |
-| `/events/[id]/seats`                 | Seat selection with keyboard controls and a live summary                |
-| `/events/[id]/checkout`              | Contact form and demo booking confirmation                              |
-| `/booking/confirmed?booking=EF-1043` | Confirmation for a booking created in this browser                      |
-| `/login`, `/register`                | Controlled forms and local demo sign-in                                 |
-| `/profile`                           | Editable profile, notification preference, and recent ticket            |
-| `/tickets`                           | Upcoming/past demo bookings and downloadable text tickets               |
-| `/dashboard`                         | Organizer overview calculated from sample data                          |
-| `/dashboard/events`                  | Organizer events and saved drafts                                       |
-| `/dashboard/events/new`              | Details → date/venue → seating → review                                 |
-| `/dashboard/events/new?edit=...`     | Edit an existing event                                                  |
-| `/dashboard/events/manage?id=...`    | Overview, reservations, seating, and settings                           |
-| `/dashboard/reservations`            | Search sample reservations                                              |
-| `/dashboard/settings`                | Organization preferences                                                |
-
-## How the demo works
-
-- Example events live in `data/events.ts`. Shared `Event`, `Seat`, `User`, and booking types live in `types/index.ts`.
-- `components/common/DemoProvider.tsx` uses React context and local state. It saves profile preferences, favorite events, drafts, demo bookings, and the current hold under `eventflow-demo-v1` in localStorage. Clearing that key resets the demo. Storage failure keeps changes in memory and displays a notice.
-- Login accepts any valid email with a password of at least eight characters. Passwords are never stored or transmitted; this is not authentication. Organizer and account pages stay accessible so the frontend can be explored directly.
-- Selecting seats starts no timer. Continue starts a ten-minute **local demo hold**. Checkout reads that hold across navigation and refreshes, rejects expired holds, and creates a local ticket. It collects no card data and makes no payment or reservation request.
-- All pricing uses EGP. Standard C7 + C8 are EGP 900, the illustrative 5% fee is EGP 45, and the total is EGP 945. The initial map is A–H with 12 seats per row, VIP A–B and Standard C–H.
-- The initial ticket EF-1042 belongs to Mostafa Mahmoud, mostafa@example.com, Damietta. It is an illustrative reference ticket, so it does not consume the sample map’s C7/C8 seats. New demo tickets do mark their seats sold during this browser session and after refresh.
-- Organizer counts use the 96-seat map, rather than the separate 240-seat reporting scenario illustrated in the PDF. Statistics are examples, not live sales.
-- Images selected in the event form are read locally (up to 2 MB). Saving or publishing adds the event to this browser only. Local published events use `/events/local?event=...` and matching seat/checkout routes; this lets a static export show events created after the build.
-- Incomplete drafts can be saved. Published events require validated details. Seat layouts and prices are fixed once a sample or demo booking exists.
-- No API routes, server actions, middleware, database, Express server, real authentication, or payment integration are included. Next.js server components only render static pages at build time.
-
-## Code organization and style
-
-```text
-app/                  Next.js pages and layouts
-components/common/    Button, Input, Logo, shared demo context
-components/layout/    Public header and footer
-components/events/    Event cards, filters, details
-components/seats/     Seat map, summary, checkout, confirmation
-components/auth/      Login/register form and layout
-components/profile/   Profile and tickets
-components/dashboard/ Organizer pages and event form
-data/                 Mock events and categories
-lib/                  Small formatting, seat, and event helpers
-types/                Shared TypeScript models
-public/images/        Local event photography
-```
-
-Before implementation, the requested files in [Zamazon](https://github.com/mostafamahmoud749/Zamazon) were reviewed, along with its component tree, cart provider, and deals filtering component. EventFlow follows its functional default exports, PascalCase filenames, `type` props, destructured parameters, named handlers, controlled inputs, `@/` imports, feature folders, direct Tailwind classes, and exact Prettier configuration. The EventFlow PDF supplies the separate visual identity: Manrope/Inter, forest green, warm ivory, coral, and the spacing and surface tokens in `app/globals.css`.
-
-Fonts are bundled through Fontsource; production builds do not fetch Google Fonts. Event photos are stored locally from Unsplash: [jazz](https://images.unsplash.com/photo-1511192336575-5a79af67a629), [sports](https://images.unsplash.com/photo-1522778119026-d647f0596c20), [pottery](https://images.unsplash.com/photo-1578749556568-bc2c40e68b61), [music](https://images.unsplash.com/photo-1501612780327-45045538702b), [theatre](https://images.unsplash.com/photo-1503095396549-807759245b35), and [art](https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5). They are illustrative photographs, not claims about real listed events.
+- [x] **Phase 1 — Scaffolding & Infra:** NestJS app, strict TypeScript, Zod validation & env schema, Docker Compose (PostgreSQL 16), global `PrismaModule`.
+- [x] **Phase 2 — Database Schema & Migrations:** Full Prisma schema (`User`, `RefreshToken`, `Category`, `Venue`, `Event`, `TicketClass`, `Seat`, `Booking`, `BookingSeat`, `Payment`, `Ticket`, `Refund`, `BookingEvent`, `IdempotencyRecord`), SQL `CHECK` constraints, and idempotent seed script.
+- [x] **Phase 3 — Auth & RBAC:** Registration, login with timing-leak mitigation, atomic SHA-256 refresh token rotation, logout, `/auth/me`, and role guards.
+- [x] **Phase 4 — Events, Catalog & Seat Maps:** Categories/Venues CRUD, public event search/filter/pagination, live seat grid endpoint, organizer lifecycle management with `SELECT ... FOR UPDATE`, and frontend integration.
+- [ ] **Phase 5 — Concurrency-Safe Holds & Expiry:**
+  - [x] `POST /holds`, `GET /holds`, `GET /holds/:id`, `DELETE /holds/:id` with sorted `FOR UPDATE`, `FOR SHARE`, advisory locks, transactional `IdempotencyService`, and unit test coverage.
+  - [ ] Redis + BullMQ delayed TTL expiry worker to automatically release expired `HELD` seats back to `AVAILABLE` *(currently expired holds report `EXPIRED` on `GET /holds/:id` and are released via `DELETE /holds/:id`)*.
+- [ ] **Phase 6 — Checkout & Bookings:** `POST /bookings/:id/pay`, payment confirmation, ticket QR issuance, user booking history, and frontend checkout wiring.
+- [ ] **Phase 7 — Real-Time Seat Updates:** Socket.IO gateway with per-event rooms broadcasting `seats:updated` on hold, confirm, and expiry.
+- [ ] **Phase 8 — Integration Tests & Production Polish:** Real-PostgreSQL parallel concurrency & deadlock tests, idempotency replay/expiry integration tests, `/health` check, rate limiting, OpenAPI/Swagger docs, GitHub Actions CI, and live backend deployment.
