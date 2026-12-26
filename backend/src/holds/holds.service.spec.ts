@@ -2,14 +2,22 @@ import {
   BadRequestException,
   ConflictException,
   HttpStatus,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { getQueueToken } from '@nestjs/bullmq';
+import { ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import type { Prisma } from '../generated/prisma/client.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MAX_SEATS_PER_USER_PER_EVENT } from './dto/create-hold.dto.js';
+import {
+  HOLD_EXPIRY_JOB_NAME,
+  HOLD_EXPIRY_QUEUE,
+  holdExpiryJobId,
+} from './holds.constants.js';
 import { HoldsService } from './holds.service.js';
 import { createTransactionMock } from '../../test/utils/prisma-mock.js';
 
@@ -88,6 +96,11 @@ describe('HoldsService', () => {
   let prisma: ReturnType<typeof createPrismaMock>['prisma'];
   let tx: ReturnType<typeof createPrismaMock>['tx'];
   let idempotencyService: { execute: ReturnType<typeof vi.fn> };
+  let configService: { get: ReturnType<typeof vi.fn> };
+  let holdExpiryQueue: {
+    add: ReturnType<typeof vi.fn>;
+    remove: ReturnType<typeof vi.fn>;
+  };
 
   const futureEvent = {
     id: 'event-1',
@@ -138,15 +151,36 @@ describe('HoldsService', () => {
       ),
     };
 
+    configService = {
+      get: vi.fn((key: string) => {
+        if (key === 'HOLD_TTL_SECONDS') return 600;
+        throw new Error(`Unexpected config key: ${key}`);
+      }),
+    };
+
+    holdExpiryQueue = {
+      add: vi.fn().mockResolvedValue({}),
+      remove: vi.fn().mockResolvedValue(1),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         HoldsService,
         { provide: PrismaService, useValue: prisma },
         { provide: IdempotencyService, useValue: idempotencyService },
+        { provide: ConfigService, useValue: configService },
+        {
+          provide: getQueueToken(HOLD_EXPIRY_QUEUE),
+          useValue: holdExpiryQueue,
+        },
       ],
     }).compile();
 
     service = module.get(HoldsService);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe('getHolds', () => {
@@ -271,7 +305,91 @@ describe('HoldsService', () => {
           action: 'CREATED',
         }),
       });
+      expect(holdExpiryQueue.add).toHaveBeenCalledWith(
+        HOLD_EXPIRY_JOB_NAME,
+        { bookingId: 'hold-1' },
+        { delay: 600_000, jobId: holdExpiryJobId('hold-1') },
+      );
       expect(result.totalPrice).toBe(315.53);
+    });
+
+    it('uses HOLD_TTL_SECONDS for both expiresAt and delayed expiry job', async () => {
+      const fixedNow = new Date('2026-12-27T12:00:00.000Z');
+      vi.useFakeTimers();
+      vi.setSystemTime(fixedNow);
+
+      try {
+        configService.get.mockReturnValueOnce(45);
+        setupValidCreateFlow();
+
+        await service.createHold('user-1', 'idem-ttl', {
+          eventId: 'event-1',
+          seatIds: ['seat-a', 'seat-b'],
+        });
+
+        expect(tx.booking.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            expiresAt: new Date(fixedNow.getTime() + 45_000),
+          }),
+        });
+        expect(holdExpiryQueue.add).toHaveBeenCalledWith(
+          HOLD_EXPIRY_JOB_NAME,
+          { bookingId: 'hold-1' },
+          { delay: 45_000, jobId: holdExpiryJobId('hold-1') },
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not enqueue an expiry job when response is an idempotent replay', async () => {
+      const replayedHold = {
+        id: 'hold-1',
+        eventId: 'event-1',
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        subtotal: 300.5,
+        serviceFee: 15.03,
+        totalPrice: 315.53,
+        currency: 'EGP',
+        attendeeName: 'Mostafa',
+        attendeeEmail: 'mostafa@example.com',
+        seats: [],
+      };
+      idempotencyService.execute.mockResolvedValueOnce({
+        data: replayedHold,
+        statusCode: HttpStatus.CREATED,
+        replayed: true,
+      });
+
+      const result = await service.createHold('user-1', 'idem-replay', {
+        eventId: 'event-1',
+        seatIds: ['seat-a', 'seat-b'],
+      });
+
+      expect(result).toEqual(replayedHold);
+      expect(holdExpiryQueue.add).not.toHaveBeenCalled();
+    });
+
+    it('logs and still returns the created hold if enqueueing the expiry job fails', async () => {
+      setupValidCreateFlow();
+      const redisError = new Error('Redis unavailable');
+      holdExpiryQueue.add.mockRejectedValueOnce(redisError);
+      const loggerSpy = vi
+        .spyOn(Logger, 'error')
+        .mockImplementation(() => undefined);
+
+      const result = await service.createHold('user-1', 'idem-redis-fail', {
+        eventId: 'event-1',
+        seatIds: ['seat-a', 'seat-b'],
+      });
+
+      expect(result.id).toBe('hold-1');
+      expect(loggerSpy).toHaveBeenCalledWith(
+        'Failed to enqueue expiry job for hold hold-1',
+        redisError.stack,
+        HoldsService.name,
+      );
     });
 
     it('throws UnauthorizedException if authenticated user does not exist', async () => {
@@ -384,6 +502,7 @@ describe('HoldsService', () => {
           seatIds: ['seat-a'],
         }),
       ).rejects.toThrow(ConflictException);
+      expect(holdExpiryQueue.add).not.toHaveBeenCalled();
     });
 
     it('throws ConflictException when seat updateMany updates fewer seats than requested', async () => {
@@ -417,6 +536,7 @@ describe('HoldsService', () => {
         service.deleteHold('user-1', 'hold-1'),
       ).resolves.toBeUndefined();
       expect(tx.booking.update).not.toHaveBeenCalled();
+      expect(holdExpiryQueue.remove).not.toHaveBeenCalled();
     });
 
     it('throws ConflictException when trying to release a CONFIRMED booking', async () => {
@@ -427,6 +547,7 @@ describe('HoldsService', () => {
       await expect(service.deleteHold('user-1', 'hold-1')).rejects.toThrow(
         ConflictException,
       );
+      expect(holdExpiryQueue.remove).not.toHaveBeenCalled();
     });
 
     it('marks an active hold CANCELLED, releases held seats, and logs CANCELLED', async () => {
@@ -463,6 +584,9 @@ describe('HoldsService', () => {
           action: 'CANCELLED',
         }),
       });
+      expect(holdExpiryQueue.remove).toHaveBeenCalledWith(
+        holdExpiryJobId('hold-1'),
+      );
     });
 
     it('marks an overdue PENDING hold EXPIRED instead of CANCELLED', async () => {
@@ -491,6 +615,39 @@ describe('HoldsService', () => {
           action: 'EXPIRED',
         }),
       });
+      expect(holdExpiryQueue.remove).toHaveBeenCalledWith(
+        holdExpiryJobId('hold-1'),
+      );
+    });
+
+    it('logs and resolves if removing the expiry job from Redis fails', async () => {
+      tx.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 'hold-1',
+            status: 'PENDING',
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        ])
+        .mockResolvedValueOnce([{ id: 'seat-a' }]);
+      tx.booking.update.mockResolvedValue({});
+      tx.seat.updateMany.mockResolvedValue({ count: 1 });
+      tx.bookingEvent.create.mockResolvedValue({});
+      const redisError = new Error('Redis unavailable');
+      holdExpiryQueue.remove.mockRejectedValueOnce(redisError);
+      const loggerSpy = vi
+        .spyOn(Logger, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.deleteHold('user-1', 'hold-1'),
+      ).resolves.toBeUndefined();
+
+      expect(loggerSpy).toHaveBeenCalledWith(
+        'Failed to remove expiry job for hold hold-1',
+        redisError.stack,
+        HoldsService.name,
+      );
     });
 
     it('skips seat updateMany when the hold has no currently held seats', async () => {
