@@ -93,6 +93,65 @@ export class HoldsService {
     };
   }
 
+  async expireHold(bookingId: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const [hold] = await tx.$queryRaw<
+        { id: string; status: BookingStatus; expiresAt: Date }[]
+      >`
+        SELECT id, status, "expiresAt"
+        FROM "Booking"
+        WHERE id = ${bookingId}
+        FOR UPDATE
+      `;
+
+      const now = new Date();
+      if (!hold || hold.status !== 'PENDING' || hold.expiresAt > now) {
+        return false;
+      }
+
+      const heldSeats = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id
+        FROM "Seat"
+        WHERE "currentBookingId" = ${bookingId} AND status = 'HELD'
+        ORDER BY id ASC
+        FOR UPDATE
+      `;
+      const seatIds = heldSeats.map((seat) => seat.id);
+
+      await tx.booking.update({
+        where: { id: bookingId },
+        data: { status: 'EXPIRED' },
+      });
+
+      if (seatIds.length > 0) {
+        await tx.seat.updateMany({
+          where: {
+            id: { in: seatIds },
+            currentBookingId: bookingId,
+            status: 'HELD',
+          },
+          data: {
+            status: 'AVAILABLE',
+            currentBookingId: null,
+          },
+        });
+      }
+
+      await tx.bookingEvent.create({
+        data: {
+          bookingId,
+          action: 'EXPIRED',
+          metadata: {
+            seatIds,
+            expiredAt: now.toISOString(),
+          },
+        },
+      });
+
+      return true;
+    });
+  }
+
   async getHolds(userId: string, dto: HoldQueryDto) {
     const { eventId } = dto;
 
