@@ -4,6 +4,7 @@ import { HoldsController } from './holds.controller.js';
 import { IdempotencyModule } from '../idempotency/idempotency.module.js';
 import { BullModule } from '@nestjs/bullmq';
 import { HOLD_EXPIRY_QUEUE } from './holds.constants.js';
+import { HoldExpiryProcessor } from './hold-expiry.processor.js';
 
 @Module({
   imports: [
@@ -19,6 +20,6 @@ import { HOLD_EXPIRY_QUEUE } from './holds.constants.js';
     }),
   ],
   controllers: [HoldsController],
-  providers: [HoldsService],
+  providers: [HoldsService, HoldExpiryProcessor],
 })
 export class HoldsModule {}
