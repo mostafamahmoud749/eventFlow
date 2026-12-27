@@ -7,6 +7,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -26,7 +27,11 @@ import { InjectQueue } from '@nestjs/bullmq';
 import {
   HOLD_EXPIRY_JOB_NAME,
   HOLD_EXPIRY_QUEUE,
-  type HoldExpiryJobData,
+  HOLD_SWEEP_BATCH_SIZE,
+  HOLD_SWEEP_INTERVAL_MS,
+  HOLD_SWEEP_JOB_NAME,
+  HOLD_SWEEP_SCHEDULER_ID,
+  type HoldQueueJobData,
   holdExpiryJobId,
 } from './holds.constants.js';
 
@@ -59,14 +64,34 @@ type HoldWithRelations = Prisma.BookingGetPayload<{
 }>;
 
 @Injectable()
-export class HoldsService {
+export class HoldsService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly idempotencyService: IdempotencyService,
     private readonly config: ConfigService<Env, true>,
     @InjectQueue(HOLD_EXPIRY_QUEUE)
-    private readonly holdExpiryQueue: Queue<HoldExpiryJobData>,
+    private readonly holdExpiryQueue: Queue<HoldQueueJobData>,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (this.config.get('NODE_ENV', { infer: true }) === 'test') {
+      return;
+    }
+
+    try {
+      await this.holdExpiryQueue.upsertJobScheduler(
+        HOLD_SWEEP_SCHEDULER_ID,
+        { every: HOLD_SWEEP_INTERVAL_MS },
+        { name: HOLD_SWEEP_JOB_NAME, data: {} },
+      );
+    } catch (error) {
+      Logger.error(
+        'Failed to register hold expiry sweeper job scheduler',
+        error instanceof Error ? error.stack : String(error),
+        HoldsService.name,
+      );
+    }
+  }
 
   private serializeHold(hold: HoldWithRelations) {
     return {
@@ -150,6 +175,36 @@ export class HoldsService {
 
       return true;
     });
+  }
+
+  async sweepOverdueHolds(batchSize = HOLD_SWEEP_BATCH_SIZE): Promise<number> {
+    const overdue = await this.prisma.booking.findMany({
+      where: {
+        status: 'PENDING',
+        expiresAt: { lte: new Date() },
+      },
+      select: { id: true },
+      orderBy: { expiresAt: 'asc' },
+      take: batchSize,
+    });
+
+    let expiredCount = 0;
+    for (const { id } of overdue) {
+      try {
+        const expired = await this.expireHold(id);
+        if (expired) {
+          expiredCount += 1;
+        }
+      } catch (error) {
+        Logger.error(
+          `Failed to expire overdue hold ${id} during sweep`,
+          error instanceof Error ? error.stack : String(error),
+          HoldsService.name,
+        );
+      }
+    }
+
+    return expiredCount;
   }
 
   async getHolds(userId: string, dto: HoldQueryDto) {
