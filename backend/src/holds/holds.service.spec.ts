@@ -16,6 +16,10 @@ import { MAX_SEATS_PER_USER_PER_EVENT } from './dto/create-hold.dto.js';
 import {
   HOLD_EXPIRY_JOB_NAME,
   HOLD_EXPIRY_QUEUE,
+  HOLD_SWEEP_BATCH_SIZE,
+  HOLD_SWEEP_INTERVAL_MS,
+  HOLD_SWEEP_JOB_NAME,
+  HOLD_SWEEP_SCHEDULER_ID,
   holdExpiryJobId,
 } from './holds.constants.js';
 import { HoldsService } from './holds.service.js';
@@ -100,6 +104,7 @@ describe('HoldsService', () => {
   let holdExpiryQueue: {
     add: ReturnType<typeof vi.fn>;
     remove: ReturnType<typeof vi.fn>;
+    upsertJobScheduler: ReturnType<typeof vi.fn>;
   };
 
   const futureEvent = {
@@ -154,6 +159,7 @@ describe('HoldsService', () => {
     configService = {
       get: vi.fn((key: string) => {
         if (key === 'HOLD_TTL_SECONDS') return 600;
+        if (key === 'NODE_ENV') return 'development';
         throw new Error(`Unexpected config key: ${key}`);
       }),
     };
@@ -161,6 +167,7 @@ describe('HoldsService', () => {
     holdExpiryQueue = {
       add: vi.fn().mockResolvedValue({}),
       remove: vi.fn().mockResolvedValue(1),
+      upsertJobScheduler: vi.fn().mockResolvedValue({}),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -786,6 +793,116 @@ describe('HoldsService', () => {
           },
         },
       });
+    });
+  });
+
+  describe('onModuleInit', () => {
+    it('upserts the repeatable sweeper job scheduler outside test environment', async () => {
+      await service.onModuleInit();
+
+      expect(holdExpiryQueue.upsertJobScheduler).toHaveBeenCalledWith(
+        HOLD_SWEEP_SCHEDULER_ID,
+        { every: HOLD_SWEEP_INTERVAL_MS },
+        { name: HOLD_SWEEP_JOB_NAME, data: {} },
+      );
+    });
+
+    it('skips registering the sweeper job scheduler in test environment', async () => {
+      configService.get.mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'test';
+        if (key === 'HOLD_TTL_SECONDS') return 600;
+        throw new Error(`Unexpected config key: ${key}`);
+      });
+
+      await service.onModuleInit();
+
+      expect(holdExpiryQueue.upsertJobScheduler).not.toHaveBeenCalled();
+    });
+
+    it('logs and resolves if upserting the sweeper job scheduler fails', async () => {
+      const redisError = new Error('Redis unavailable');
+      holdExpiryQueue.upsertJobScheduler.mockRejectedValueOnce(redisError);
+      const loggerSpy = vi
+        .spyOn(Logger, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(service.onModuleInit()).resolves.toBeUndefined();
+
+      expect(loggerSpy).toHaveBeenCalledWith(
+        'Failed to register hold expiry sweeper job scheduler',
+        redisError.stack,
+        HoldsService.name,
+      );
+    });
+  });
+
+  describe('sweepOverdueHolds', () => {
+    it('queries oldest overdue PENDING holds up to batchSize and returns 0 when none exist', async () => {
+      prisma.booking.findMany.mockResolvedValueOnce([]);
+      const expireSpy = vi.spyOn(service, 'expireHold');
+
+      await expect(service.sweepOverdueHolds()).resolves.toBe(0);
+
+      expect(prisma.booking.findMany).toHaveBeenCalledWith({
+        where: {
+          status: 'PENDING',
+          expiresAt: { lte: expect.any(Date) },
+        },
+        select: { id: true },
+        orderBy: { expiresAt: 'asc' },
+        take: HOLD_SWEEP_BATCH_SIZE,
+      });
+      expect(expireSpy).not.toHaveBeenCalled();
+    });
+
+    it('expires overdue holds and counts only bookings where expireHold returns true', async () => {
+      prisma.booking.findMany.mockResolvedValueOnce([
+        { id: 'hold-1' },
+        { id: 'hold-2' },
+        { id: 'hold-3' },
+      ]);
+      const expireSpy = vi
+        .spyOn(service, 'expireHold')
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true);
+
+      await expect(service.sweepOverdueHolds(25)).resolves.toBe(2);
+
+      expect(prisma.booking.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 25 }),
+      );
+      expect(expireSpy.mock.calls).toEqual([
+        ['hold-1'],
+        ['hold-2'],
+        ['hold-3'],
+      ]);
+    });
+
+    it('isolates per-hold errors so remaining overdue holds still expire', async () => {
+      prisma.booking.findMany.mockResolvedValueOnce([
+        { id: 'hold-1' },
+        { id: 'hold-2' },
+        { id: 'hold-3' },
+      ]);
+      const dbError = new Error('deadlock or timeout');
+      const expireSpy = vi
+        .spyOn(service, 'expireHold')
+        .mockResolvedValueOnce(true)
+        .mockRejectedValueOnce(dbError)
+        .mockResolvedValueOnce(true);
+      const loggerSpy = vi
+        .spyOn(Logger, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(service.sweepOverdueHolds()).resolves.toBe(2);
+
+      expect(expireSpy).toHaveBeenCalledTimes(3);
+      expect(loggerSpy).toHaveBeenCalledWith(
+        'Failed to expire overdue hold hold-2 during sweep',
+        dbError.stack,
+        HoldsService.name,
+      );
     });
   });
 });
