@@ -672,4 +672,120 @@ describe('HoldsService', () => {
       expect(tx.seat.updateMany).not.toHaveBeenCalled();
     });
   });
+
+  describe('expireHold', () => {
+    it('returns false without mutating when booking does not exist', async () => {
+      tx.$queryRaw.mockResolvedValueOnce([]);
+
+      await expect(service.expireHold('missing-hold')).resolves.toBe(false);
+      expect(tx.booking.update).not.toHaveBeenCalled();
+      expect(tx.seat.updateMany).not.toHaveBeenCalled();
+      expect(tx.bookingEvent.create).not.toHaveBeenCalled();
+    });
+
+    it.each(['CONFIRMED', 'CANCELLED', 'EXPIRED'] as const)(
+      'returns false when booking is already %s',
+      async (status) => {
+        tx.$queryRaw.mockResolvedValueOnce([
+          {
+            id: 'hold-1',
+            status,
+            expiresAt: new Date(Date.now() - 5_000),
+          },
+        ]);
+
+        await expect(service.expireHold('hold-1')).resolves.toBe(false);
+        expect(tx.booking.update).not.toHaveBeenCalled();
+        expect(tx.seat.updateMany).not.toHaveBeenCalled();
+        expect(tx.bookingEvent.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns false when PENDING booking has not reached expiresAt yet', async () => {
+      tx.$queryRaw.mockResolvedValueOnce([
+        {
+          id: 'hold-1',
+          status: 'PENDING',
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      ]);
+
+      await expect(service.expireHold('hold-1')).resolves.toBe(false);
+      expect(tx.booking.update).not.toHaveBeenCalled();
+      expect(tx.seat.updateMany).not.toHaveBeenCalled();
+      expect(tx.bookingEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('marks an overdue PENDING hold EXPIRED, releases its held seats, and logs EXPIRED', async () => {
+      tx.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 'hold-1',
+            status: 'PENDING',
+            expiresAt: new Date(Date.now() - 5_000),
+          },
+        ])
+        .mockResolvedValueOnce([{ id: 'seat-a' }, { id: 'seat-b' }]);
+      tx.booking.update.mockResolvedValue({});
+      tx.seat.updateMany.mockResolvedValue({ count: 2 });
+      tx.bookingEvent.create.mockResolvedValue({});
+
+      await expect(service.expireHold('hold-1')).resolves.toBe(true);
+
+      expect(tx.booking.update).toHaveBeenCalledWith({
+        where: { id: 'hold-1' },
+        data: { status: 'EXPIRED' },
+      });
+      expect(tx.seat.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['seat-a', 'seat-b'] },
+          currentBookingId: 'hold-1',
+          status: 'HELD',
+        },
+        data: { status: 'AVAILABLE', currentBookingId: null },
+      });
+      expect(tx.bookingEvent.create).toHaveBeenCalledWith({
+        data: {
+          bookingId: 'hold-1',
+          action: 'EXPIRED',
+          metadata: {
+            seatIds: ['seat-a', 'seat-b'],
+            expiredAt: expect.any(String),
+          },
+        },
+      });
+    });
+
+    it('marks an overdue PENDING hold EXPIRED and skips seat updateMany when no seats are held', async () => {
+      tx.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 'hold-1',
+            status: 'PENDING',
+            expiresAt: new Date(Date.now() - 5_000),
+          },
+        ])
+        .mockResolvedValueOnce([]);
+      tx.booking.update.mockResolvedValue({});
+      tx.bookingEvent.create.mockResolvedValue({});
+
+      await expect(service.expireHold('hold-1')).resolves.toBe(true);
+
+      expect(tx.booking.update).toHaveBeenCalledWith({
+        where: { id: 'hold-1' },
+        data: { status: 'EXPIRED' },
+      });
+      expect(tx.seat.updateMany).not.toHaveBeenCalled();
+      expect(tx.bookingEvent.create).toHaveBeenCalledWith({
+        data: {
+          bookingId: 'hold-1',
+          action: 'EXPIRED',
+          metadata: {
+            seatIds: [],
+            expiredAt: expect.any(String),
+          },
+        },
+      });
+    });
+  });
 });
