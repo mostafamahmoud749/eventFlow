@@ -86,6 +86,27 @@ export type Seat = {
   status: SeatStatus;
 };
 
+export type HoldStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
+
+export type SeatHold = {
+  id: string;
+  eventId: string;
+  status: HoldStatus;
+  expiresAt: string;
+  subtotal: number;
+  serviceFee: number;
+  totalPrice: number;
+  currency: string;
+  attendeeName: string;
+  attendeeEmail: string;
+  seats: Seat[];
+};
+
+export type CreateHoldRequest = {
+  eventId: string;
+  seatIds: string[];
+};
+
 export type EventSeatsResponse = {
   eventId: string;
   rows: number;
@@ -156,7 +177,7 @@ export type VenueQueryParams = {
 };
 
 // ---------------------------------------------------------------------------
-// Phase 5/6 Demo Types (to be replaced when Holds & Bookings APIs integrate)
+// Phase 6 Demo Types (to be replaced when Bookings/Checkout API integrates)
 // ---------------------------------------------------------------------------
 
 export type User = { name: string; email: string; city: string; notifications: boolean };
@@ -169,8 +190,6 @@ export type Booking = {
   name: string;
   email: string;
 };
-
-export type SeatHold = { eventId: string; seats: Seat[]; expiresAt: number };
 
 // ---------------------------------------------------------------------------
 // Phase 3: Auth & API Error Types
