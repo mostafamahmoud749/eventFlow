@@ -2,11 +2,12 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import {
   HOLD_EXPIRY_JOB_NAME,
   HOLD_EXPIRY_QUEUE,
-  HoldExpiryJobData,
+  HOLD_SWEEP_JOB_NAME,
+  type HoldQueueJobData,
 } from './holds.constants.js';
 import { Logger } from '@nestjs/common';
 import { HoldsService } from './holds.service.js';
-import { Job } from 'bullmq';
+import type { Job } from 'bullmq';
 
 @Processor(HOLD_EXPIRY_QUEUE, { concurrency: 5 })
 export class HoldExpiryProcessor extends WorkerHost {
@@ -16,12 +17,25 @@ export class HoldExpiryProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<HoldExpiryJobData>): Promise<void> {
+  async process(job: Job<HoldQueueJobData>): Promise<void> {
     switch (job.name) {
       case HOLD_EXPIRY_JOB_NAME: {
+        if (!('bookingId' in job.data)) {
+          this.logger.warn(
+            `Skipping malformed ${HOLD_EXPIRY_JOB_NAME} job (id=${job.id})`,
+          );
+          return;
+        }
         const expired = await this.holdsService.expireHold(job.data.bookingId);
         if (expired) {
           this.logger.log(`Expired hold ${job.data.bookingId}`);
+        }
+        return;
+      }
+      case HOLD_SWEEP_JOB_NAME: {
+        const expiredCount = await this.holdsService.sweepOverdueHolds();
+        if (expiredCount > 0) {
+          this.logger.log(`Swept ${expiredCount} overdue hold(s)`);
         }
         return;
       }
@@ -31,7 +45,7 @@ export class HoldExpiryProcessor extends WorkerHost {
   }
 
   @OnWorkerEvent('failed')
-  onFailed(job: Job<HoldExpiryJobData> | undefined, error: Error): void {
+  onFailed(job: Job<HoldQueueJobData> | undefined, error: Error): void {
     this.logger.error(
       `Job ${job?.name ?? 'unknown'} (id=${job?.id ?? 'unknown'}) failed: ${error.message}`,
       error.stack,
