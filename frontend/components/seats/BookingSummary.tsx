@@ -8,11 +8,19 @@ import { getTotals } from '@/lib/seats';
 type BookingSummaryProps = {
   event: Pick<Event, 'title' | 'startsAt' | 'coverImageUrl' | 'category' | 'venue'>;
   seats: Seat[];
+  totals?: {
+    subtotal: number;
+    serviceFee: number;
+    totalPrice: number;
+  };
   onRemove?: (seat: Seat) => void;
 };
 
-export default function BookingSummary({ event, seats, onRemove }: BookingSummaryProps) {
-  const { subtotal, fee, total } = getTotals(seats);
+export default function BookingSummary({ event, seats, totals, onRemove }: BookingSummaryProps) {
+  const computed = getTotals(seats);
+  const subtotal = totals ? totals.subtotal : computed.subtotal;
+  const fee = totals ? totals.serviceFee : computed.fee;
+  const total = totals ? totals.totalPrice : computed.total;
   const coverImage = getEventCoverImage(event);
 
   return (

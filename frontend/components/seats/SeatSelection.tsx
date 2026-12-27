@@ -161,9 +161,7 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
 
   const visibleActiveHolds = useMemo(
     () =>
-      activeHolds.filter(
-        (hold) => hold.status === 'PENDING' && Date.parse(hold.expiresAt) > now,
-      ),
+      activeHolds.filter((hold) => hold.status === 'PENDING' && Date.parse(hold.expiresAt) > now),
     [activeHolds, now],
   );
 
@@ -192,9 +190,7 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
 
           if (stillAvailable.length < prev.length) {
             pendingHoldRef.current = null;
-            setNotice(
-              'Some previously selected seats are no longer available and were removed.',
-            );
+            setNotice('Some previously selected seats are no longer available and were removed.');
           }
           return stillAvailable;
         });
