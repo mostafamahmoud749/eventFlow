@@ -226,96 +226,90 @@ describe('Holds & BullMQ Expiry (e2e)', () => {
     }
   }, 30_000);
 
-  it(
-    'automatically expires a hold via BullMQ after short TTL and releases seats',
-    async () => {
-      const user = attendeeUsers[0]!;
-      const targetSeats = [seatIds[0]!, seatIds[1]!];
+  it('automatically expires a hold via BullMQ after short TTL and releases seats', async () => {
+    const user = attendeeUsers[0]!;
+    const targetSeats = [seatIds[0]!, seatIds[1]!];
 
-      const createRes = await request(app.getHttpServer())
-        .post('/holds')
-        .set('Authorization', `Bearer ${user.token}`)
-        .set('Idempotency-Key', `ttl-${randomUUID()}`)
-        .send({ eventId: testEventId, seatIds: targetSeats })
-        .expect(201);
+    const createRes = await request(app.getHttpServer())
+      .post('/holds')
+      .set('Authorization', `Bearer ${user.token}`)
+      .set('Idempotency-Key', `ttl-${randomUUID()}`)
+      .send({ eventId: testEventId, seatIds: targetSeats })
+      .expect(201);
 
-      const hold = createRes.body as HoldResponseBody;
-      expect(hold.status).toBe('PENDING');
-      const remainingMs = Date.parse(hold.expiresAt) - Date.now();
-      expect(remainingMs).toBeGreaterThan(0);
-      expect(remainingMs).toBeLessThanOrEqual(SHORT_TTL_SECONDS * 1000 + 1_000);
-      expect(hold.subtotal).toBe(201);
-      expect(hold.serviceFee).toBe(10.05);
-      expect(hold.totalPrice).toBe(211.05);
-      expect(hold.seats).toHaveLength(2);
-      expect(hold.seats.every((s) => s.status === 'HELD')).toBe(true);
+    const hold = createRes.body as HoldResponseBody;
+    expect(hold.status).toBe('PENDING');
+    const remainingMs = Date.parse(hold.expiresAt) - Date.now();
+    expect(remainingMs).toBeGreaterThan(0);
+    expect(remainingMs).toBeLessThanOrEqual(SHORT_TTL_SECONDS * 1000 + 1_000);
+    expect(hold.subtotal).toBe(201);
+    expect(hold.serviceFee).toBe(10.05);
+    expect(hold.totalPrice).toBe(211.05);
+    expect(hold.seats).toHaveLength(2);
+    expect(hold.seats.every((s) => s.status === 'HELD')).toBe(true);
 
-      // Delayed job is scheduled in Redis
-      const scheduledJob = await holdExpiryQueue.getJob(
-        holdExpiryJobId(hold.id),
-      );
-      expect(scheduledJob).toBeDefined();
-      expect(await scheduledJob!.getState()).toBe('delayed');
+    // Delayed job is scheduled in Redis
+    const scheduledJob = await holdExpiryQueue.getJob(holdExpiryJobId(hold.id));
+    expect(scheduledJob).toBeDefined();
+    expect(await scheduledJob!.getState()).toBe('delayed');
 
-      // Active hold appears in GET /holds and GET /holds/:id
-      const listRes = await request(app.getHttpServer())
-        .get('/holds')
-        .query({ eventId: testEventId })
-        .set('Authorization', `Bearer ${user.token}`)
-        .expect(200);
-      expect(
-        (listRes.body as HoldResponseBody[]).some((h) => h.id === hold.id),
-      ).toBe(true);
+    // Active hold appears in GET /holds and GET /holds/:id
+    const listRes = await request(app.getHttpServer())
+      .get('/holds')
+      .query({ eventId: testEventId })
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(200);
+    expect(
+      (listRes.body as HoldResponseBody[]).some((h) => h.id === hold.id),
+    ).toBe(true);
 
-      // Wait for real HoldExpiryProcessor worker to fire after shortTtlSeconds
-      await waitForCondition(async () => {
-        const current = await prisma.booking.findUnique({
-          where: { id: hold.id },
-          select: { status: true },
-        });
-        return current?.status === 'EXPIRED';
-      }, 10_000);
-
-      const releasedSeats = await prisma.seat.findMany({
-        where: { id: { in: targetSeats } },
-        select: { status: true, currentBookingId: true },
+    // Wait for real HoldExpiryProcessor worker to fire after shortTtlSeconds
+    await waitForCondition(async () => {
+      const current = await prisma.booking.findUnique({
+        where: { id: hold.id },
+        select: { status: true },
       });
-      expect(releasedSeats).toHaveLength(2);
-      expect(
-        releasedSeats.every(
-          (s) => s.status === 'AVAILABLE' && s.currentBookingId === null,
-        ),
-      ).toBe(true);
+      return current?.status === 'EXPIRED';
+    }, 10_000);
 
-      const events = await prisma.bookingEvent.findMany({
-        where: { bookingId: hold.id },
-        select: { action: true },
-      });
-      expect(events.map((e) => e.action)).toEqual(
-        expect.arrayContaining(['CREATED', 'EXPIRED']),
-      );
+    const releasedSeats = await prisma.seat.findMany({
+      where: { id: { in: targetSeats } },
+      select: { status: true, currentBookingId: true },
+    });
+    expect(releasedSeats).toHaveLength(2);
+    expect(
+      releasedSeats.every(
+        (s) => s.status === 'AVAILABLE' && s.currentBookingId === null,
+      ),
+    ).toBe(true);
 
-      const afterGetRes = await request(app.getHttpServer())
-        .get(`/holds/${hold.id}`)
-        .set('Authorization', `Bearer ${user.token}`)
-        .expect(200);
-      expect((afterGetRes.body as HoldResponseBody).status).toBe('EXPIRED');
+    const events = await prisma.bookingEvent.findMany({
+      where: { bookingId: hold.id },
+      select: { action: true },
+    });
+    expect(events.map((e) => e.action)).toEqual(
+      expect.arrayContaining(['CREATED', 'EXPIRED']),
+    );
 
-      // Released seats can immediately be held again
-      const reholdRes = await request(app.getHttpServer())
-        .post('/holds')
-        .set('Authorization', `Bearer ${user.token}`)
-        .set('Idempotency-Key', `rehold-${randomUUID()}`)
-        .send({ eventId: testEventId, seatIds: targetSeats })
-        .expect(201);
-      const rehold = reholdRes.body as HoldResponseBody;
-      await request(app.getHttpServer())
-        .delete(`/holds/${rehold.id}`)
-        .set('Authorization', `Bearer ${user.token}`)
-        .expect(204);
-    },
-    15_000,
-  );
+    const afterGetRes = await request(app.getHttpServer())
+      .get(`/holds/${hold.id}`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(200);
+    expect((afterGetRes.body as HoldResponseBody).status).toBe('EXPIRED');
+
+    // Released seats can immediately be held again
+    const reholdRes = await request(app.getHttpServer())
+      .post('/holds')
+      .set('Authorization', `Bearer ${user.token}`)
+      .set('Idempotency-Key', `rehold-${randomUUID()}`)
+      .send({ eventId: testEventId, seatIds: targetSeats })
+      .expect(201);
+    const rehold = reholdRes.body as HoldResponseBody;
+    await request(app.getHttpServer())
+      .delete(`/holds/${rehold.id}`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .expect(204);
+  }, 15_000);
 
   it('prevents overselling and deadlocks under parallel overlapping hold requests', async () => {
     const targetSeats = [seatIds[2]!, seatIds[3]!];
