@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
+import { createIORedisClient, RedisConnection } from 'bullmq';
+import { Redis } from 'ioredis';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { ConfigModule } from './config/config.module.js';
@@ -19,12 +21,17 @@ import { IdempotencyModule } from './idempotency/idempotency.module.js';
     ConfigModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>) => ({
-        connection: {
-          host: config.get('REDIS_HOST', { infer: true }),
-          port: config.get('REDIS_PORT', { infer: true }),
-        },
-      }),
+      useFactory: (config: ConfigService<Env, true>) => {
+        RedisConnection.clientFactory ??= (opts) =>
+          createIORedisClient(new Redis(opts));
+
+        return {
+          connection: {
+            host: config.get('REDIS_HOST', { infer: true }),
+            port: config.get('REDIS_PORT', { infer: true }),
+          },
+        };
+      },
     }),
     PrismaModule,
     AuthModule,
