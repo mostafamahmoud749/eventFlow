@@ -4,8 +4,8 @@
 Production-oriented NestJS backend for **Event Flow**, focused on concurrency-safe seat reservations, deterministic deadlock prevention, idempotent mutations, delayed TTL hold expiry, and real-time seat-map updates.
 
 ## Frontend Domain Alignment (`frontend/types/index.ts`)
-- **Aligned (Phases 3–4):** `AuthUser` / `AuthResponse`, `Category`, `Venue`, `TicketClass`, `Event` (UUID/slug, ISO datetimes `doorsAt`/`startsAt`/`endsAt`, `rows`, `columns`, `minPrice`, `accessible`, `status: DRAFT | PUBLISHED | CANCELLED`, nested `category`/`venue`/`organizer`/`ticketClasses`), `OrganizerEventDetail` (+ `seatSummary`), and `EventSeatsResponse` / `Seat` (`id`, `row`, `number`, `label`, `ticketClassId`, `tier`, `price`, `status: AVAILABLE | HELD | BOOKED`).
-- **Pending frontend integration (Phases 5–6):** `SeatHold` (`POST`/`GET`/`DELETE /holds` backend complete) and `Booking` (`subtotal`, 5% `serviceFee`, `totalPrice`, `attendeeName`, `attendeeEmail`, `seats`, `tickets`).
+- **Aligned (Phases 3–5):** `AuthUser` / `AuthResponse`, `Category`, `Venue`, `TicketClass`, `Event` (UUID/slug, ISO datetimes `doorsAt`/`startsAt`/`endsAt`, `rows`, `columns`, `minPrice`, `accessible`, `status: DRAFT | PUBLISHED | CANCELLED`, nested `category`/`venue`/`organizer`/`ticketClasses`), `OrganizerEventDetail` (+ `seatSummary`), `EventSeatsResponse` / `Seat` (`id`, `row`, `number`, `label`, `ticketClassId`, `tier`, `price`, `status: AVAILABLE | HELD | BOOKED`), and `SeatHold` / `CreateHoldRequest` (wired end-to-end across `SeatSelection` and `Checkout` with idempotent `POST /holds`, active hold banner + live countdown, server totals, and `DELETE /holds/:id` release).
+- **Pending frontend integration (Phase 6):** `Booking` (`POST /bookings/:id/pay`, `GET /bookings`, `tickets`).
 
 ## Database Schema (`prisma/schema.prisma`)
 - **Roles:** `ATTENDEE | ORGANIZER | ADMIN`.
