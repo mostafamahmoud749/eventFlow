@@ -1,21 +1,31 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   CalendarDays,
+  Clock3,
   Info,
   MapPin,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
-import type { Event, EventSeatsResponse, Seat } from '@/types';
+import type { Event, EventSeatsResponse, Seat, SeatHold } from '@/types';
 import { getEventApi } from '@/lib/api/events';
 import { getEventSeatsApi } from '@/lib/api/seats';
+import {
+  createHoldApi,
+  deleteHoldApi,
+  generateIdempotencyKey,
+  getHoldsApi,
+  MAX_SEATS_PER_HOLD,
+} from '@/lib/api/holds';
 import { parseApiError } from '@/lib/api/auth';
+import { useAuth } from '@/components/auth/AuthProvider';
 import Button from '@/components/common/Button';
 import EmptyState from '@/components/common/EmptyState';
 import SeatGrid from '@/components/seats/SeatGrid';
@@ -25,6 +35,11 @@ import { getTotals } from '@/lib/seats';
 import { formatDate, formatPrice } from '@/lib/format';
 
 type SeatSelectionProps = { id?: string };
+
+function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, '0')}`;
+}
 
 function SeatSelectionSkeleton() {
   return (
@@ -59,18 +74,27 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
   const rawRouteId = Array.isArray(routeParams.id) ? routeParams.id[0] : routeParams.id;
   const eventIdOrSlug = propId || (rawRouteId ? decodeURIComponent(rawRouteId) : '');
 
+  const router = useRouter();
   const params = useSearchParams();
   const preferredTier = params.get('tier');
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [event, setEvent] = useState<Event | null>(null);
   const [seatMap, setSeatMap] = useState<EventSeatsResponse | null>(null);
+  const [activeHolds, setActiveHolds] = useState<SeatHold[]>([]);
   const [selected, setSelected] = useState<Seat[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [creatingHold, setCreatingHold] = useState(false);
+  const [releasingHoldId, setReleasingHoldId] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
+  const pendingHoldRef = useRef<{ signature: string; key: string } | null>(null);
+  const expiredRefreshTriggeredRef = useRef(false);
 
   useEffect(() => {
     if (!eventIdOrSlug) {
@@ -84,6 +108,7 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
     setNotFound(false);
     setError(null);
     setNotice(null);
+    pendingHoldRef.current = null;
 
     Promise.all([getEventApi(eventIdOrSlug), getEventSeatsApi(eventIdOrSlug)])
       .then(([eventData, seatsData]) => {
@@ -114,56 +139,176 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
     };
   }, [eventIdOrSlug, reloadKey]);
 
-  const refreshSeats = useCallback(async () => {
-    if (!eventIdOrSlug || refreshing) return;
-    setRefreshing(true);
+  const loadActiveHolds = useCallback(async (eventId: string) => {
+    try {
+      const holds = await getHoldsApi(eventId);
+      setActiveHolds(holds);
+      setNow(Date.now());
+      expiredRefreshTriggeredRef.current = false;
+    } catch {
+      // Non-blocking: seat selection still works even if active-hold lookup fails.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authLoading || !event) return;
+    if (!isAuthenticated) {
+      setActiveHolds([]);
+      return;
+    }
+    void loadActiveHolds(event.id);
+  }, [authLoading, isAuthenticated, event, loadActiveHolds]);
+
+  const visibleActiveHolds = useMemo(
+    () =>
+      activeHolds.filter(
+        (hold) => hold.status === 'PENDING' && Date.parse(hold.expiresAt) > now,
+      ),
+    [activeHolds, now],
+  );
+
+  const refreshSeats = useCallback(
+    async (options?: { preserveError?: boolean }) => {
+      if (!eventIdOrSlug || refreshing) return;
+      setRefreshing(true);
+      if (!options?.preserveError) {
+        setError(null);
+      }
+
+      try {
+        const updatedMap = await getEventSeatsApi(eventIdOrSlug);
+        setSeatMap(updatedMap);
+
+        const availableById = new Map(
+          updatedMap.seats
+            .filter((seat) => seat.status === 'AVAILABLE')
+            .map((seat) => [seat.id, seat]),
+        );
+
+        setSelected((prev) => {
+          const stillAvailable = prev
+            .map((seat) => availableById.get(seat.id))
+            .filter((seat): seat is Seat => Boolean(seat));
+
+          if (stillAvailable.length < prev.length) {
+            pendingHoldRef.current = null;
+            setNotice(
+              'Some previously selected seats are no longer available and were removed.',
+            );
+          }
+          return stillAvailable;
+        });
+
+        if (isAuthenticated && event) {
+          await loadActiveHolds(event.id);
+        }
+      } catch (err: unknown) {
+        setError(parseApiError(err).message);
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [eventIdOrSlug, refreshing, isAuthenticated, event, loadActiveHolds],
+  );
+
+  useEffect(() => {
+    if (!activeHolds.length) return;
+    const timer = setInterval(() => {
+      const tick = Date.now();
+      setNow(tick);
+      const anyExpired = activeHolds.some((hold) => Date.parse(hold.expiresAt) <= tick);
+      if (anyExpired && !expiredRefreshTriggeredRef.current) {
+        expiredRefreshTriggeredRef.current = true;
+        void refreshSeats({ preserveError: true });
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [activeHolds, refreshSeats]);
+
+  function toggleSeat(seat: Seat) {
+    if (seat.status !== 'AVAILABLE' || creatingHold) return;
+    setNotice(null);
     setError(null);
 
+    setSelected((prev) => {
+      const exists = prev.some((item) => item.id === seat.id);
+      if (exists) {
+        pendingHoldRef.current = null;
+        return prev.filter((item) => item.id !== seat.id);
+      }
+      if (prev.length >= MAX_SEATS_PER_HOLD) {
+        setNotice(`You can select up to ${MAX_SEATS_PER_HOLD} seats per hold.`);
+        return prev;
+      }
+      pendingHoldRef.current = null;
+      return [...prev, seat];
+    });
+  }
+
+  async function handleReleaseHold(holdId: string) {
+    if (releasingHoldId) return;
+    setReleasingHoldId(holdId);
+    setError(null);
+    setNotice(null);
+
     try {
-      const updatedMap = await getEventSeatsApi(eventIdOrSlug);
-      setSeatMap(updatedMap);
-
-      const availableById = new Map(
-        updatedMap.seats
-          .filter((seat) => seat.status === 'AVAILABLE')
-          .map((seat) => [seat.id, seat]),
-      );
-
-      setSelected((prev) => {
-        const stillAvailable = prev
-          .map((seat) => availableById.get(seat.id))
-          .filter((seat): seat is Seat => Boolean(seat));
-
-        if (stillAvailable.length < prev.length) {
-          setNotice('Some previously selected seats are no longer available and were removed.');
-        }
-        return stillAvailable;
-      });
+      await deleteHoldApi(holdId);
+      setActiveHolds((prev) => prev.filter((hold) => hold.id !== holdId));
+      setNotice('Your held seats were released and are available again.');
+      await refreshSeats({ preserveError: true });
     } catch (err: unknown) {
       setError(parseApiError(err).message);
     } finally {
-      setRefreshing(false);
+      setReleasingHoldId(null);
     }
-  }, [eventIdOrSlug, refreshing]);
-
-  function toggleSeat(seat: Seat) {
-    if (seat.status !== 'AVAILABLE') return;
-    setNotice(null);
-    setSelected((prev) =>
-      prev.some((item) => item.id === seat.id)
-        ? prev.filter((item) => item.id !== seat.id)
-        : [...prev, seat],
-    );
   }
 
-  function handleContinueCheckout() {
-    if (!event || !selected.length) return;
-    // TODO: Wire to POST /holds in Phase 5 and route to real checkout in Phase 6
-    const labels = selected.map((seat) => seat.label).join(', ');
-    const { total } = getTotals(selected);
-    setNotice(
-      `Selected ${labels} (${formatPrice(total)}). Real 10-minute seat holds and checkout will be enabled in Phase 5/6.`,
-    );
+  async function handleContinueCheckout() {
+    if (!event || !selected.length || creatingHold || authLoading) return;
+
+    if (!isAuthenticated) {
+      const query = preferredTier ? `?tier=${encodeURIComponent(preferredTier)}` : '';
+      const nextUrl = `${getPublicEventHref(event, '/seats')}${query}`;
+      router.push(`/login?next=${encodeURIComponent(nextUrl)}`);
+      return;
+    }
+
+    const sortedSeatIds = [...selected.map((seat) => seat.id)].sort();
+    const signature = `${event.id}:${sortedSeatIds.join(',')}`;
+    if (!pendingHoldRef.current || pendingHoldRef.current.signature !== signature) {
+      pendingHoldRef.current = {
+        signature,
+        key: generateIdempotencyKey(),
+      };
+    }
+
+    setCreatingHold(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const hold = await createHoldApi(
+        { eventId: event.id, seatIds: sortedSeatIds },
+        pendingHoldRef.current.key,
+      );
+      pendingHoldRef.current = null;
+      router.push(
+        `${getPublicEventHref(event, '/checkout')}?holdId=${encodeURIComponent(hold.id)}`,
+      );
+    } catch (err: unknown) {
+      const parsed = parseApiError(err);
+      setError(parsed.message);
+
+      if (parsed.statusCode === 409) {
+        pendingHoldRef.current = null;
+        await refreshSeats({ preserveError: true });
+      } else if (parsed.statusCode && parsed.statusCode >= 400 && parsed.statusCode < 500) {
+        pendingHoldRef.current = null;
+      }
+    } finally {
+      setCreatingHold(false);
+    }
   }
 
   if (loading) {
@@ -252,11 +397,55 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
             </span>
           </div>
         </div>
-        <Button variant="secondary" onClick={refreshSeats} disabled={refreshing}>
+        <Button variant="secondary" onClick={() => void refreshSeats()} disabled={refreshing}>
           <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
           {refreshing ? 'Refreshing…' : 'Refresh seats'}
         </Button>
       </div>
+
+      {visibleActiveHolds.length > 0 && (
+        <div className="border-amber/30 mb-6 space-y-3 rounded-xl border bg-amber-50 p-4">
+          {visibleActiveHolds.map((hold) => {
+            const secondsLeft = Math.max(0, Math.ceil((Date.parse(hold.expiresAt) - now) / 1000));
+            const labels = hold.seats.map((seat) => seat.label).join(', ');
+            const isReleasing = releasingHoldId === hold.id;
+
+            return (
+              <div
+                key={hold.id}
+                className="flex flex-wrap items-center justify-between gap-3 text-sm"
+              >
+                <div className="text-amber flex flex-wrap items-center gap-2">
+                  <Clock3 className="size-4 shrink-0" />
+                  <span>
+                    You have an active hold on <strong>{labels}</strong> (
+                    {formatPrice(hold.totalPrice)}) — expires in{' '}
+                    <span className="font-mono font-bold">{formatCountdown(secondsLeft)}</span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`${getPublicEventHref(event, '/checkout')}?holdId=${encodeURIComponent(hold.id)}`}
+                    className="primary-link py-2 text-xs"
+                  >
+                    Resume checkout
+                    <ArrowRight className="size-3.5" />
+                  </Link>
+                  <Button
+                    variant="secondary"
+                    onClick={() => void handleReleaseHold(hold.id)}
+                    disabled={isReleasing}
+                    className="py-2 text-xs"
+                  >
+                    <Trash2 className="size-3.5" />
+                    {isReleasing ? 'Releasing…' : 'Release hold'}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {error && (
         <p
@@ -280,11 +469,12 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
         <aside className="border-line rounded-xl border bg-white p-5 lg:sticky lg:top-6">
           <BookingSummary event={event} seats={selected} onRemove={toggleSeat} />
           <Button
-            onClick={handleContinueCheckout}
-            disabled={!selected.length}
+            onClick={() => void handleContinueCheckout()}
+            disabled={!selected.length || creatingHold || authLoading}
             className="mt-6 w-full"
           >
-            Continue to checkout <ArrowRight className="size-4" />
+            {creatingHold ? 'Holding seats…' : 'Continue to checkout'}
+            <ArrowRight className="size-4" />
           </Button>
           {notice && (
             <p
@@ -296,8 +486,9 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
           )}
           <p className="text-muted mt-4 flex items-start gap-2 text-xs leading-5">
             <Info className="mt-0.5 size-4 shrink-0" />
-            Live seat availability is loaded from the backend. Hold reservations and checkout arrive
-            in Phase 5/6.
+            {isAuthenticated
+              ? 'Continuing reserves your selected seats for 10 minutes while you complete checkout.'
+              : 'You’ll be asked to sign in to reserve your selected seats for 10 minutes.'}
           </p>
         </aside>
       </div>
@@ -311,8 +502,11 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
             {formatPrice(getTotals(selected).total)}
           </p>
         </div>
-        <Button disabled={!selected.length} onClick={handleContinueCheckout}>
-          Continue <ArrowRight className="size-4" />
+        <Button
+          disabled={!selected.length || creatingHold || authLoading}
+          onClick={() => void handleContinueCheckout()}
+        >
+          {creatingHold ? 'Holding…' : 'Continue'} <ArrowRight className="size-4" />
         </Button>
       </div>
     </div>
