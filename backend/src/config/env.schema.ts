@@ -1,23 +1,58 @@
 import { z } from 'zod';
 
-export const envSchema = z.object({
-  NODE_ENV: z
-    .enum(['development', 'production', 'test'])
-    .default('development'),
-  PORT: z.coerce.number().int().positive().default(3001),
-  DATABASE_URL: z.string().min(1),
-  CORS_ORIGIN: z.string().default('http://localhost:3000'),
-  JWT_SECRET: z.string().min(32),
-  JWT_EXPIRES_IN_SECONDS: z.coerce.number().int().positive().default(3600),
-  REFRESH_TOKEN_EXPIRES_IN_SECONDS: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(604800),
-  REDIS_HOST: z.string().min(1).default('localhost'),
-  REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
-  HOLD_TTL_SECONDS: z.coerce.number().int().positive().default(600),
-});
+const optionalStripeEnv = (pattern: RegExp, message: string) =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((val) => (val === '' ? undefined : val))
+    .pipe(z.string().regex(pattern, message).optional());
+
+export const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(['development', 'production', 'test'])
+      .default('development'),
+    PORT: z.coerce.number().int().positive().default(3001),
+    DATABASE_URL: z.string().min(1),
+    CORS_ORIGIN: z.string().default('http://localhost:3000'),
+    JWT_SECRET: z.string().min(32),
+    JWT_EXPIRES_IN_SECONDS: z.coerce.number().int().positive().default(3600),
+    REFRESH_TOKEN_EXPIRES_IN_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(604800),
+    REDIS_HOST: z.string().min(1).default('localhost'),
+    REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
+    HOLD_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+    STRIPE_SECRET_KEY: optionalStripeEnv(
+      /^(sk|rk)_(test|live)_/,
+      'STRIPE_SECRET_KEY must start with sk_test_, sk_live_, rk_test_, or rk_live_',
+    ),
+    STRIPE_WEBHOOK_SECRET: optionalStripeEnv(
+      /^whsec_/,
+      'STRIPE_WEBHOOK_SECRET must start with whsec_',
+    ),
+  })
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production') {
+      if (!env.STRIPE_SECRET_KEY) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STRIPE_SECRET_KEY'],
+          message: 'STRIPE_SECRET_KEY is required in production',
+        });
+      }
+      if (!env.STRIPE_WEBHOOK_SECRET) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STRIPE_WEBHOOK_SECRET'],
+          message: 'STRIPE_WEBHOOK_SECRET is required in production',
+        });
+      }
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
