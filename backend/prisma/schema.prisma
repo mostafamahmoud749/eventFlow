@@ -1,7 +1,8 @@
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "esm"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  moduleFormat    = "esm"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -268,7 +269,7 @@ model Payment {
   status        PaymentStatus @default(PENDING)
   provider      String
   transactionId String?       @unique
-  bookingId     String
+  bookingId     String        
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -276,6 +277,7 @@ model Payment {
   booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   refunds Refund[]
 
+  @@unique([bookingId], where: { status: "SUCCESS" }, map: "Payment_bookingId_success_key")
   @@index([bookingId, status])
 }
 
