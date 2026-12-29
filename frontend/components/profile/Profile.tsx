@@ -4,20 +4,45 @@ import { useContext, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { UserRound, Bell, Heart, ArrowRight, CheckCircle2, LayoutDashboard } from 'lucide-react';
+import type { Booking } from '@/types';
+import { getBookingsApi } from '@/lib/api/bookings';
+import { useAuth } from '@/components/auth/AuthProvider';
 import { DemoContext } from '@/components/common/DemoProvider';
 import Input from '@/components/common/Input';
 import Button from '@/components/common/Button';
 import TicketCard from '@/components/profile/TicketCard';
-import { getAllEvents } from '@/lib/events';
 
 export default function Profile() {
   const { data, setData, ready } = useContext(DemoContext);
+  const { isAuthenticated } = useAuth();
   const [form, setForm] = useState(data.user);
   const [saved, setSaved] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [latestBooking, setLatestBooking] = useState<Booking | null>(null);
+
   useEffect(() => {
     if (ready) setForm(data.user);
   }, [ready, data.user]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setLatestBooking(null);
+      return;
+    }
+
+    let cancelled = false;
+    getBookingsApi({ status: 'CONFIRMED', limit: 1 })
+      .then((items) => {
+        if (!cancelled) setLatestBooking(items[0] ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setLatestBooking(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
 
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,8 +60,6 @@ export default function Profile() {
     setSaved(true);
   }
 
-  const latest = data.bookings[data.bookings.length - 1];
-  const event = getAllEvents(data.localEvents).find((item) => item.id === latest?.eventId);
   return (
     <div className="page-container py-10 lg:py-14">
       <div className="mb-8">
@@ -176,7 +199,13 @@ export default function Profile() {
                 All tickets <ArrowRight className="size-4" />
               </Link>
             </div>
-            {event && latest && <TicketCard event={event} booking={latest} />}
+            {latestBooking ? (
+              <TicketCard booking={latestBooking} />
+            ) : (
+              <p className="border-line text-muted rounded-xl border bg-white p-6 text-sm">
+                No confirmed bookings yet. Explore events to book your seats.
+              </p>
+            )}
           </section>
           <p className="text-muted text-xs">
             Demo profile · Changes are saved in this browser only.
