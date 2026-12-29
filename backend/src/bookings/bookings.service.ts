@@ -495,4 +495,49 @@ export class BookingsService {
       });
     }
   }
+
+  async handlePaymentFailed(
+    intentId: string,
+    failureMessage?: string,
+  ): Promise<void> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { transactionId: intentId },
+      select: { id: true, bookingId: true },
+    });
+
+    if (!payment) {
+      this.logger.warn(
+        `Ignoring payment_intent.payment_failed for unknown intent ${intentId}`,
+      );
+      return;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<{ id: string }[]>`
+        SELECT id
+        FROM "Booking"
+        WHERE id = ${payment.bookingId}
+        FOR UPDATE
+      `;
+
+      const updated = await tx.payment.updateMany({
+        where: { id: payment.id, status: 'PENDING' },
+        data: { status: 'FAILED' },
+      });
+
+      if (updated.count === 0) return;
+
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: payment.bookingId,
+          action: 'PAYMENT_FAILED',
+          metadata: {
+            paymentId: payment.id,
+            transactionId: intentId,
+            ...(failureMessage ? { reason: failureMessage } : {}),
+          },
+        },
+      });
+    });
+  }
 }
