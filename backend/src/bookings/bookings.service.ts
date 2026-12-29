@@ -1,23 +1,41 @@
+import { randomUUID } from 'node:crypto';
+import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadGatewayException,
   ConflictException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { BookingStatus } from '../generated/prisma/client.js';
+import type { Queue } from 'bullmq';
+import {
+  Prisma,
+  type BookingStatus,
+  type SeatStatus,
+} from '../generated/prisma/client.js';
+import {
+  HOLD_EXPIRY_QUEUE,
+  type HoldQueueJobData,
+  holdExpiryJobId,
+} from '../holds/holds.constants.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PaymentService } from '../payment/payment.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreatePaymentIntentDto } from './dto/create-payment-intent.dto.js';
 import type { HoldRow, SavedPayment } from './types/hold-row.js';
+import type { PaymentSucceededOutcome } from './types/payment-succeeded-outcome.js';
 
 @Injectable()
 export class BookingsService {
+  private readonly logger = new Logger(BookingsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly idempotencyService: IdempotencyService,
     private readonly paymentService: PaymentService,
+    @InjectQueue(HOLD_EXPIRY_QUEUE)
+    private readonly holdExpiryQueue: Queue<HoldQueueJobData>,
   ) {}
 
   private ensureActiveHold<
@@ -271,5 +289,210 @@ export class BookingsService {
     );
 
     return data;
+  }
+
+  async handlePaymentSucceeded(
+    intentId: string,
+    bookingIdFromMeta?: string,
+  ): Promise<void> {
+    const paymentLookup = await this.prisma.payment.findUnique({
+      where: { transactionId: intentId },
+      select: { id: true, bookingId: true },
+    });
+
+    const bookingId = paymentLookup?.bookingId ?? bookingIdFromMeta;
+    if (!bookingId) {
+      this.logger.warn(
+        `Ignoring payment_intent.succeeded for unknown intent ${intentId}`,
+      );
+      return;
+    }
+
+    const outcome = await this.prisma.$transaction<PaymentSucceededOutcome>(
+      async (tx) => {
+        const [booking] = await tx.$queryRaw<
+          { id: string; status: BookingStatus }[]
+        >`
+          SELECT id, status
+          FROM "Booking"
+          WHERE id = ${bookingId}
+          FOR UPDATE
+        `;
+
+        if (!booking) return { action: 'ignored' };
+
+        const payment = await tx.payment.findUnique({
+          where: { transactionId: intentId },
+          select: { id: true, status: true, amount: true, bookingId: true },
+        });
+
+        if (!payment || payment.bookingId !== booking.id) {
+          return { action: 'ignored' };
+        }
+        if (payment.status === 'SUCCESS' || payment.status === 'REFUNDED') {
+          return { action: 'ignored' };
+        }
+
+        if (booking.status === 'CONFIRMED') {
+          return {
+            action: 'refund',
+            bookingId: booking.id,
+            paymentId: payment.id,
+            amount: payment.amount.toString(),
+            reason: 'Booking was already confirmed by another payment',
+          };
+        }
+
+        if (booking.status !== 'PENDING') {
+          return {
+            action: 'refund',
+            bookingId: booking.id,
+            paymentId: payment.id,
+            amount: payment.amount.toString(),
+            reason: `Hold was ${booking.status.toLowerCase()} before payment succeeded`,
+          };
+        }
+
+        const bookingSeats = await tx.bookingSeat.findMany({
+          where: { bookingId: booking.id },
+          select: { id: true, seatId: true },
+          orderBy: { seatId: 'asc' },
+        });
+        const seatIds = bookingSeats.map((bs) => bs.seatId);
+
+        if (seatIds.length === 0) {
+          return {
+            action: 'refund',
+            bookingId: booking.id,
+            paymentId: payment.id,
+            amount: payment.amount.toString(),
+            reason: 'Booking has no seats to confirm',
+          };
+        }
+
+        const lockedSeats = await tx.$queryRaw<
+          { id: string; status: SeatStatus; currentBookingId: string | null }[]
+        >`
+          SELECT id, status, "currentBookingId"
+          FROM "Seat"
+          WHERE id IN (${Prisma.join(seatIds)})
+          ORDER BY id ASC
+          FOR UPDATE
+        `;
+
+        const allStillHeld =
+          lockedSeats.length === seatIds.length &&
+          lockedSeats.every(
+            (seat) =>
+              seat.status === 'HELD' && seat.currentBookingId === booking.id,
+          );
+
+        if (!allStillHeld) {
+          return {
+            action: 'refund',
+            bookingId: booking.id,
+            paymentId: payment.id,
+            amount: payment.amount.toString(),
+            reason: 'Held seats are no longer available',
+          };
+        }
+
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: { status: 'SUCCESS' },
+        });
+
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: { status: 'CONFIRMED' },
+        });
+
+        await tx.seat.updateMany({
+          where: {
+            id: { in: seatIds },
+            status: 'HELD',
+            currentBookingId: booking.id,
+          },
+          data: { status: 'BOOKED' },
+        });
+
+        await tx.ticket.createMany({
+          data: bookingSeats.map((bs) => ({
+            bookingSeatId: bs.id,
+            qrCode: `EF-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`,
+            status: 'VALID',
+          })),
+        });
+
+        await tx.bookingEvent.create({
+          data: {
+            bookingId: booking.id,
+            action: 'CONFIRMED',
+            metadata: {
+              paymentId: payment.id,
+              transactionId: intentId,
+              seatIds,
+            },
+          },
+        });
+
+        return { action: 'confirmed', bookingId: booking.id };
+      },
+    );
+
+    if (outcome.action === 'confirmed') {
+      try {
+        await this.holdExpiryQueue.remove(holdExpiryJobId(outcome.bookingId));
+      } catch (error) {
+        this.logger.warn(
+          `Failed to remove expiry job for confirmed booking ${outcome.bookingId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      return;
+    }
+
+    if (outcome.action === 'refund') {
+      const refund = await this.paymentService.refundIntent(
+        intentId,
+        outcome.reason,
+      );
+
+      await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.payment.updateMany({
+          where: {
+            id: outcome.paymentId,
+            status: { notIn: ['SUCCESS', 'REFUNDED'] },
+          },
+          data: { status: 'REFUNDED' },
+        });
+
+        if (updated.count === 0) return;
+
+        await tx.refund.create({
+          data: {
+            paymentId: outcome.paymentId,
+            amount: outcome.amount,
+            reason: outcome.reason,
+            status: 'COMPLETED',
+            providerRefundId: refund.id,
+          },
+        });
+
+        await tx.bookingEvent.create({
+          data: {
+            bookingId: outcome.bookingId,
+            action: 'REFUNDED',
+            metadata: {
+              paymentId: outcome.paymentId,
+              transactionId: intentId,
+              providerRefundId: refund.id,
+              reason: outcome.reason,
+            },
+          },
+        });
+      });
+    }
   }
 }

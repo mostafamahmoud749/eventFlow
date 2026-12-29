@@ -1,11 +1,17 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
+import { HOLD_EXPIRY_QUEUE } from '../holds/holds.constants.js';
 import { IdempotencyModule } from '../idempotency/idempotency.module.js';
 import { PaymentModule } from '../payment/payment.module.js';
 import { BookingsService } from './bookings.service.js';
 import { BookingsController } from './bookings.controller.js';
 
 @Module({
-  imports: [IdempotencyModule, PaymentModule],
+  imports: [
+    IdempotencyModule,
+    PaymentModule,
+    BullModule.registerQueue({ name: HOLD_EXPIRY_QUEUE }),
+  ],
   controllers: [BookingsController],
   providers: [BookingsService],
 })
