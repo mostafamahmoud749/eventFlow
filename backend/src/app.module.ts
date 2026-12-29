@@ -15,6 +15,8 @@ import { EventsModule } from './events/events.module.js';
 import { SeatsModule } from './seats/seats.module.js';
 import { HoldsModule } from './holds/holds.module.js';
 import { IdempotencyModule } from './idempotency/idempotency.module.js';
+import { PaymentModule } from './payment/payment.module.js';
+import { BookingsModule } from './bookings/bookings.module.js';
 
 @Module({
   imports: [
@@ -41,6 +43,8 @@ import { IdempotencyModule } from './idempotency/idempotency.module.js';
     SeatsModule,
     HoldsModule,
     IdempotencyModule,
+    PaymentModule,
+    BookingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
