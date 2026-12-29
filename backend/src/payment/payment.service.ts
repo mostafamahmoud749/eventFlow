@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -13,10 +14,14 @@ import type { CreateIntentParams } from './types/create-intent-params.js';
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
   private readonly stripe: Stripe | null;
+  private readonly webhookSecret: string | undefined;
 
   constructor(private readonly config: ConfigService<Env, true>) {
     const secretKey = this.config.get('STRIPE_SECRET_KEY', { infer: true });
     this.stripe = secretKey ? new Stripe(secretKey) : null;
+    this.webhookSecret = this.config.get('STRIPE_WEBHOOK_SECRET', {
+      infer: true,
+    });
   }
 
   private getClient(): Stripe {
@@ -98,6 +103,54 @@ export class PaymentService {
           error instanceof Error ? error.message : String(error)
         }`,
       );
+    }
+  }
+
+  verifyWebhook(rawBody: Buffer, signature: string): Stripe.Event {
+    if (!this.webhookSecret) {
+      throw new ServiceUnavailableException(
+        'Stripe webhook secret is not configured. Set STRIPE_WEBHOOK_SECRET in backend/.env',
+      );
+    }
+
+    try {
+      return Stripe.webhooks.constructEvent(
+        rawBody,
+        signature,
+        this.webhookSecret,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Stripe webhook signature verification failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new BadRequestException('Invalid Stripe webhook signature');
+    }
+  }
+
+  async refundIntent(intentId: string, reason?: string) {
+    try {
+      const refund = await this.getClient().refunds.create(
+        {
+          payment_intent: intentId,
+          ...(reason ? { metadata: { reason } } : {}),
+        },
+        { idempotencyKey: `refund:${intentId}` },
+      );
+
+      return {
+        id: refund.id,
+        status: refund.status,
+      };
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) throw error;
+      this.logger.error(
+        `Stripe refundIntent failed for ${intentId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new BadGatewayException('Unable to process refund with Stripe');
     }
   }
 }
