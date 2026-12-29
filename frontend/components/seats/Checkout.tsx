@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Elements } from '@stripe/react-stripe-js';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Clock3,
   Info,
@@ -13,15 +15,18 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import type { Event, SeatHold } from '@/types';
+import type { Event, PaymentIntentResponse, SeatHold } from '@/types';
 import { getEventApi } from '@/lib/api/events';
-import { deleteHoldApi, getHoldApi, getHoldsApi } from '@/lib/api/holds';
+import { deleteHoldApi, generateIdempotencyKey, getHoldApi, getHoldsApi } from '@/lib/api/holds';
+import { createPaymentIntentApi } from '@/lib/api/bookings';
 import { parseApiError } from '@/lib/api/auth';
+import { getStripePromise } from '@/lib/stripe';
 import { useAuth } from '@/components/auth/AuthProvider';
 import Button from '@/components/common/Button';
 import Input from '@/components/common/Input';
 import EmptyState from '@/components/common/EmptyState';
 import BookingSummary from '@/components/seats/BookingSummary';
+import StripePaymentForm from '@/components/seats/StripePaymentForm';
 import { getPublicEventHref } from '@/lib/events';
 import { formatPrice } from '@/lib/format';
 
@@ -60,9 +65,16 @@ export default function Checkout({ id: propId }: CheckoutProps) {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
 
+  const stripePromise = useMemo(() => getStripePromise(), []);
+  const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
+
   const [event, setEvent] = useState<Event | null>(null);
   const [hold, setHold] = useState<SeatHold | null>(null);
   const [contact, setContact] = useState({ name: '', email: '' });
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string }>({});
+  const [paymentSession, setPaymentSession] = useState<PaymentIntentResponse | null>(null);
+  const [startingPayment, setStartingPayment] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +100,8 @@ export default function Checkout({ id: propId }: CheckoutProps) {
     setLoading(true);
     setNotFound(false);
     setError(null);
+    setPaymentSession(null);
+    idempotencyKeyRef.current = generateIdempotencyKey();
 
     async function loadCheckout() {
       try {
@@ -150,7 +164,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
   }, [hold]);
 
   async function handleReleaseHold() {
-    if (!hold || !event || releasing) return;
+    if (!hold || !event || releasing || paying) return;
     setReleasing(true);
     setError(null);
 
@@ -160,6 +174,44 @@ export default function Checkout({ id: propId }: CheckoutProps) {
     } catch (err: unknown) {
       setError(parseApiError(err).message);
       setReleasing(false);
+    }
+  }
+
+  async function handleStartPayment(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    if (!hold || startingPayment || paymentSession) return;
+
+    const trimmedName = contact.name.trim();
+    const trimmedEmail = contact.email.trim().toLowerCase();
+    const nextErrors: { name?: string; email?: string } = {};
+
+    if (trimmedName.length < 2) {
+      nextErrors.name = 'Please enter your full name (at least 2 characters).';
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Please enter a valid email address.';
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
+    setStartingPayment(true);
+    setError(null);
+
+    try {
+      const session = await createPaymentIntentApi(
+        hold.id,
+        {
+          attendeeName: trimmedName,
+          attendeeEmail: trimmedEmail,
+        },
+        idempotencyKeyRef.current,
+      );
+      setPaymentSession(session);
+    } catch (err: unknown) {
+      setError(parseApiError(err).message);
+    } finally {
+      setStartingPayment(false);
     }
   }
 
@@ -238,7 +290,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
         <EmptyState
           title="This booking is already confirmed"
           description="Your tickets for these seats have already been issued."
-          href="/tickets"
+          href={`/booking/confirmed?booking=${encodeURIComponent(hold.id)}`}
           label="View my tickets"
         />
       </div>
@@ -274,6 +326,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
   }
 
   const isLowTime = secondsLeft <= 60;
+  const isPaymentStep = Boolean(paymentSession && stripePromise);
 
   return (
     <div className="page-container max-w-[1050px] pt-8 pb-32 sm:pt-12 lg:pb-12">
@@ -288,7 +341,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
         <Button
           variant="secondary"
           onClick={() => void handleReleaseHold()}
-          disabled={releasing}
+          disabled={releasing || paying}
           className="py-2 text-xs"
         >
           <Trash2 className="size-3.5" />
@@ -307,7 +360,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
 
       <h1 className="text-4xl">You’re almost there.</h1>
       <p className="text-muted mt-3 mb-8">
-        Your seats are reserved in real time. Complete checkout before the timer runs out.
+        Your seats are reserved in real time. Complete payment before the timer runs out.
       </p>
 
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_330px]">
@@ -330,42 +383,97 @@ export default function Checkout({ id: propId }: CheckoutProps) {
             </span>
           </div>
 
-          <h2 className="mb-5 text-xl">Who’s coming?</h2>
-          <div className="space-y-5">
-            <Input
-              label="Full name"
-              name="name"
-              autoComplete="name"
-              value={contact.name}
-              onChange={(e) => setContact((prev) => ({ ...prev, name: e.target.value }))}
-              required
-            />
-            <Input
-              label="Email address"
-              name="email"
-              type="email"
-              autoComplete="email"
-              value={contact.email}
-              onChange={(e) => setContact((prev) => ({ ...prev, email: e.target.value }))}
-              required
-            />
-          </div>
+          <form id="checkout-contact-form" noValidate onSubmit={(e) => void handleStartPayment(e)}>
+            <h2 className="mb-5 text-xl">Who’s coming?</h2>
+            <div className="space-y-5">
+              <Input
+                label="Full name"
+                name="name"
+                autoComplete="name"
+                value={contact.name}
+                error={fieldErrors.name}
+                disabled={Boolean(paymentSession) || startingPayment}
+                onChange={(e) => {
+                  idempotencyKeyRef.current = generateIdempotencyKey();
+                  setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                  setContact((prev) => ({ ...prev, name: e.target.value }));
+                }}
+                required
+              />
+              <Input
+                label="Email address"
+                name="email"
+                type="email"
+                autoComplete="email"
+                value={contact.email}
+                error={fieldErrors.email}
+                disabled={Boolean(paymentSession) || startingPayment}
+                onChange={(e) => {
+                  idempotencyKeyRef.current = generateIdempotencyKey();
+                  setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                  setContact((prev) => ({ ...prev, email: e.target.value }));
+                }}
+                required
+              />
+            </div>
+          </form>
 
           <div className="border-line my-7 border-t pt-6">
-            <h2 className="mb-4 text-xl">Payment confirmation</h2>
-            <div className="bg-mint text-brand flex gap-3 rounded-lg p-4 text-sm leading-6">
-              <Info className="mt-1 size-5 shrink-0" />
-              <p>
-                Your seats are actively held on the backend and will automatically release when the
-                timer expires (or right away if you click <strong>Release hold</strong>). Online
-                payment confirmation and ticket issuance arrive in Phase 6.
-              </p>
-            </div>
+            <h2 className="mb-4 text-xl">Payment</h2>
+
+            {!stripePromise ? (
+              <div className="text-amber flex gap-3 rounded-lg bg-amber-50 p-4 text-sm leading-6">
+                <Info className="mt-1 size-5 shrink-0" />
+                <p>
+                  Stripe publishable key is missing. Add{' '}
+                  <code className="font-mono text-xs">
+                    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=&quot;pk_test_...&quot;
+                  </code>{' '}
+                  to <code className="font-mono text-xs">frontend/.env.local</code> and restart the
+                  frontend dev server.
+                </p>
+              </div>
+            ) : !paymentSession ? (
+              <div className="bg-mint text-brand flex gap-3 rounded-lg p-4 text-sm leading-6">
+                <Lock className="mt-1 size-5 shrink-0" />
+                <p>
+                  Confirm your attendee details above and click <strong>Continue to payment</strong>{' '}
+                  to load Stripe’s secure card form. Your seats stay reserved until the timer
+                  expires.
+                </p>
+              </div>
+            ) : (
+              <Elements
+                stripe={stripePromise}
+                options={{
+                  clientSecret: paymentSession.clientSecret,
+                  appearance: {
+                    theme: 'stripe',
+                    variables: {
+                      colorPrimary: '#0d5c46',
+                      borderRadius: '8px',
+                    },
+                  },
+                }}
+              >
+                <StripePaymentForm
+                  bookingId={hold.id}
+                  onSubmittingChange={setPaying}
+                  onSuccess={() =>
+                    router.replace(`/booking/confirmed?booking=${encodeURIComponent(hold.id)}`)
+                  }
+                />
+              </Elements>
+            )}
           </div>
 
           {error && (
-            <p role="alert" className="text-danger mt-4 text-sm">
-              {error}
+            <p
+              role="alert"
+              className="border-danger/30 bg-danger/5 text-danger mt-4 flex items-start gap-2 rounded-lg border p-3 text-sm"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{error}</span>
             </p>
           )}
         </div>
@@ -380,30 +488,56 @@ export default function Checkout({ id: propId }: CheckoutProps) {
               totalPrice: hold.totalPrice,
             }}
           />
-          <Button type="button" disabled className="mt-6 w-full">
-            <Lock className="size-4" />
-            Payment confirmation (Phase 6)
-          </Button>
+
+          {isPaymentStep ? (
+            <Button
+              type="submit"
+              form="stripe-payment-form"
+              disabled={paying}
+              className="mt-6 w-full"
+            >
+              <Lock className="size-4" />
+              {paying ? 'Processing payment…' : `Pay ${formatPrice(hold.totalPrice)}`}
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              form="checkout-contact-form"
+              disabled={!stripePromise || startingPayment}
+              className="mt-6 w-full"
+            >
+              {startingPayment ? 'Preparing payment…' : 'Continue to payment'}
+              <ArrowRight className="size-4" />
+            </Button>
+          )}
+
           <p className="text-muted mt-3 text-center text-xs">
-            Hold ID: <span className="font-mono">{hold.id.slice(0, 8)}</span>
+            Secured by Stripe · Hold{' '}
+            <span className="font-mono">{hold.id.slice(0, 8).toUpperCase()}</span>
           </p>
         </aside>
       </div>
 
       <div className="border-line shadow-card fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t bg-white px-5 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] lg:hidden">
         <div>
-          <p className="text-muted text-xs">Held total</p>
+          <p className="text-muted text-xs">Total</p>
           <p className="font-bold">{formatPrice(hold.totalPrice)}</p>
         </div>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => void handleReleaseHold()}
-          disabled={releasing}
-        >
-          <Trash2 className="size-4" />
-          {releasing ? 'Releasing…' : 'Release hold'}
-        </Button>
+        {isPaymentStep ? (
+          <Button type="submit" form="stripe-payment-form" disabled={paying}>
+            <Lock className="size-4" />
+            {paying ? 'Processing…' : 'Pay now'}
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            form="checkout-contact-form"
+            disabled={!stripePromise || startingPayment}
+          >
+            {startingPayment ? 'Loading…' : 'Continue'}
+            <ArrowRight className="size-4" />
+          </Button>
+        )}
       </div>
     </div>
   );

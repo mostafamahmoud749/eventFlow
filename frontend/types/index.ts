@@ -177,19 +177,86 @@ export type VenueQueryParams = {
 };
 
 // ---------------------------------------------------------------------------
-// Phase 6 Demo Types (to be replaced when Bookings/Checkout API integrates)
+// Phase 6: Bookings, Payments & Tickets (matches backend API contract)
 // ---------------------------------------------------------------------------
 
-export type User = { name: string; email: string; city: string; notifications: boolean };
+export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
+
+export type TicketStatus = 'VALID' | 'USED' | 'CANCELLED';
+
+export type BookingEventSummary = Pick<
+  Event,
+  'id' | 'title' | 'slug' | 'coverImageUrl' | 'startsAt' | 'endsAt' | 'category' | 'venue'
+>;
+
+export type BookingTicket = {
+  id: string;
+  qrCode: string;
+  status: TicketStatus;
+  checkedInAt: string | null;
+  seatId: string;
+  seatLabel: string;
+  tier: string;
+  price: number;
+};
+
+export type BookingPayment = {
+  id: string;
+  status: PaymentStatus;
+  provider: string;
+  amount: number;
+  currency: string;
+  createdAt: string;
+};
 
 export type Booking = {
   id: string;
   eventId: string;
+  status: HoldStatus;
+  subtotal: number;
+  serviceFee: number;
+  totalPrice: number;
+  currency: string;
+  attendeeName: string;
+  attendeeEmail: string;
+  expiresAt: string;
+  createdAt: string;
+  event: BookingEventSummary;
   seats: Seat[];
-  total: number;
-  name: string;
-  email: string;
+  tickets: BookingTicket[];
+  payment: BookingPayment | null;
 };
+
+export type CreatePaymentIntentRequest = {
+  attendeeName?: string;
+  attendeeEmail?: string;
+};
+
+export type PaymentIntentResponse = {
+  paymentId: string;
+  paymentIntentId: string;
+  clientSecret: string;
+  amount: number;
+  currency: string;
+};
+
+export type BookingQueryParams = {
+  status?: HoldStatus;
+  timeframe?: 'upcoming' | 'past';
+  page?: number;
+  limit?: number;
+};
+
+export type OrganizerBookingQueryParams = {
+  eventId?: string;
+  status?: HoldStatus;
+  search?: string;
+  page?: number;
+  limit?: number;
+};
+
+// Local demo profile shape (Profile preferences remain local until profile API)
+export type User = { name: string; email: string; city: string; notifications: boolean };
 
 // ---------------------------------------------------------------------------
 // Phase 3: Auth & API Error Types
