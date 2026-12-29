@@ -22,9 +22,71 @@ import {
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PaymentService } from '../payment/payment.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { JwtPayload } from '../auth/types/jwt-payload.js';
+import type { BookingQueryDto } from './dto/booking-query.dto.js';
 import type { CreatePaymentIntentDto } from './dto/create-payment-intent.dto.js';
+import type { OrganizerBookingQueryDto } from './dto/organizer-booking-query.dto.js';
 import type { HoldRow, SavedPayment } from './types/hold-row.js';
 import type { PaymentSucceededOutcome } from './types/payment-succeeded-outcome.js';
+
+const BOOKING_INCLUDE = {
+  event: {
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      coverImageUrl: true,
+      startsAt: true,
+      endsAt: true,
+      organizerId: true,
+      category: { select: { id: true, name: true, slug: true } },
+      venue: { select: { id: true, name: true, area: true, city: true } },
+    },
+  },
+  bookingSeats: {
+    select: {
+      unitPrice: true,
+      seat: {
+        select: {
+          id: true,
+          row: true,
+          number: true,
+          status: true,
+          ticketClassId: true,
+          ticketClass: { select: { name: true } },
+        },
+      },
+      ticket: {
+        select: {
+          id: true,
+          qrCode: true,
+          status: true,
+          checkedInAt: true,
+        },
+      },
+    },
+    orderBy: [
+      { seat: { row: 'asc' as const } },
+      { seat: { number: 'asc' as const } },
+    ],
+  },
+  payments: {
+    select: {
+      id: true,
+      status: true,
+      provider: true,
+      amount: true,
+      currency: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: 'desc' as const },
+    take: 1,
+  },
+} satisfies Prisma.BookingInclude;
+
+type BookingWithRelations = Prisma.BookingGetPayload<{
+  include: typeof BOOKING_INCLUDE;
+}>;
 
 @Injectable()
 export class BookingsService {
@@ -52,6 +114,139 @@ export class BookingsService {
       throw new ConflictException('This seat hold has expired');
     }
     return hold;
+  }
+
+  private serializeBooking(booking: BookingWithRelations) {
+    const latestPayment = booking.payments[0] ?? null;
+
+    return {
+      id: booking.id,
+      eventId: booking.eventId,
+      status: booking.status,
+      subtotal: Number(booking.subtotal),
+      serviceFee: Number(booking.serviceFee),
+      totalPrice: Number(booking.totalPrice),
+      currency: booking.currency,
+      attendeeName: booking.attendeeName,
+      attendeeEmail: booking.attendeeEmail,
+      expiresAt: booking.expiresAt.toISOString(),
+      createdAt: booking.createdAt.toISOString(),
+      event: {
+        id: booking.event.id,
+        title: booking.event.title,
+        slug: booking.event.slug,
+        coverImageUrl: booking.event.coverImageUrl,
+        startsAt: booking.event.startsAt.toISOString(),
+        endsAt: booking.event.endsAt?.toISOString() ?? null,
+        category: booking.event.category,
+        venue: booking.event.venue,
+      },
+      seats: booking.bookingSeats.map(({ unitPrice, seat }) => ({
+        id: seat.id,
+        row: seat.row,
+        number: seat.number,
+        label: `${seat.row}${seat.number}`,
+        ticketClassId: seat.ticketClassId,
+        tier: seat.ticketClass.name,
+        price: Number(unitPrice),
+        status: seat.status,
+      })),
+      tickets: booking.bookingSeats.flatMap(({ unitPrice, seat, ticket }) =>
+        ticket
+          ? [
+              {
+                id: ticket.id,
+                qrCode: ticket.qrCode,
+                status: ticket.status,
+                checkedInAt: ticket.checkedInAt?.toISOString() ?? null,
+                seatId: seat.id,
+                seatLabel: `${seat.row}${seat.number}`,
+                tier: seat.ticketClass.name,
+                price: Number(unitPrice),
+              },
+            ]
+          : [],
+      ),
+      payment: latestPayment
+        ? {
+            id: latestPayment.id,
+            status: latestPayment.status,
+            provider: latestPayment.provider,
+            amount: Number(latestPayment.amount),
+            currency: latestPayment.currency,
+            createdAt: latestPayment.createdAt.toISOString(),
+          }
+        : null,
+    };
+  }
+
+  async getBookings(userId: string, dto: BookingQueryDto) {
+    const { status = 'CONFIRMED', timeframe, page, limit } = dto;
+    const now = new Date();
+
+    const bookings = await this.prisma.booking.findMany({
+      where: {
+        userId,
+        status,
+        ...(timeframe && {
+          event: {
+            startsAt: timeframe === 'upcoming' ? { gte: now } : { lt: now },
+          },
+        }),
+      },
+      include: BOOKING_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+
+    return bookings.map((booking) => this.serializeBooking(booking));
+  }
+
+  async getManagedBookings(user: JwtPayload, dto: OrganizerBookingQueryDto) {
+    const { eventId, status = 'CONFIRMED', search, page, limit } = dto;
+
+    const bookings = await this.prisma.booking.findMany({
+      where: {
+        ...(eventId && { eventId }),
+        status,
+        ...(user.role !== 'ADMIN' && {
+          event: { organizerId: user.sub },
+        }),
+        ...(search && {
+          OR: [
+            { attendeeName: { contains: search, mode: 'insensitive' } },
+            { attendeeEmail: { contains: search, mode: 'insensitive' } },
+            { id: { contains: search, mode: 'insensitive' } },
+          ],
+        }),
+      },
+      include: BOOKING_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+
+    return bookings.map((booking) => this.serializeBooking(booking));
+  }
+
+  async getBooking(user: JwtPayload, bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: BOOKING_INCLUDE,
+    });
+
+    const canView =
+      booking &&
+      (booking.userId === user.sub ||
+        user.role === 'ADMIN' ||
+        booking.event.organizerId === user.sub);
+
+    if (!canView) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    return this.serializeBooking(booking);
   }
 
   async createPaymentIntent(
