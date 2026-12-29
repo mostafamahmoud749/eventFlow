@@ -1,4 +1,5 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { PaymentController } from './payment.controller.js';
 import { PaymentService } from './payment.service.js';
 
@@ -8,7 +9,10 @@ describe('PaymentController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PaymentController],
-      providers: [PaymentService],
+      providers: [
+        PaymentService,
+        { provide: ConfigService, useValue: { get: vi.fn() } },
+      ],
     }).compile();
 
     controller = module.get<PaymentController>(PaymentController);

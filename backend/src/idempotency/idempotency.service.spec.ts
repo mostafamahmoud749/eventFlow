@@ -291,4 +291,96 @@ describe('IdempotencyService', () => {
       );
     });
   });
+
+  describe('executeExternal', () => {
+    it('claims PROCESSING, runs handler outside a DB transaction, and marks COMPLETED', async () => {
+      prisma.idempotencyRecord.create.mockResolvedValue({ id: 'rec-ext-1' });
+      prisma.idempotencyRecord.updateMany.mockResolvedValue({ count: 1 });
+
+      const responseData = { clientSecret: 'pi_1_secret_abc' };
+      const handler = vi.fn().mockResolvedValue(responseData);
+
+      const result = await service.executeExternal(
+        {
+          ...baseParams,
+          endpoint: 'POST /bookings/b-1/payment-intent',
+          statusCode: HttpStatus.OK,
+        },
+        handler,
+      );
+
+      expect(result).toEqual({
+        data: responseData,
+        statusCode: HttpStatus.OK,
+        replayed: false,
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.idempotencyRecord.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 'rec-ext-1',
+            status: 'PROCESSING',
+          }),
+          data: expect.objectContaining({
+            status: 'COMPLETED',
+            statusCode: HttpStatus.OK,
+            responseBody: responseData,
+            lockedUntil: null,
+          }),
+        }),
+      );
+    });
+
+    it('replays cached response without calling handler when already COMPLETED', async () => {
+      const cached = { clientSecret: 'pi_cached_secret' };
+      prisma.idempotencyRecord.create.mockRejectedValue(
+        createPrismaError('P2002'),
+      );
+      prisma.idempotencyRecord.findUnique.mockResolvedValue({
+        id: 'rec-ext-1',
+        requestHash: service.hashPayload(baseParams.payload),
+        status: 'COMPLETED',
+        statusCode: HttpStatus.OK,
+        responseBody: cached,
+        lockedUntil: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const handler = vi.fn();
+
+      const result = await service.executeExternal(
+        { ...baseParams, statusCode: HttpStatus.OK },
+        handler,
+      );
+
+      expect(result).toEqual({
+        data: cached,
+        statusCode: HttpStatus.OK,
+        replayed: true,
+      });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('releases the PROCESSING claim and rethrows when external handler fails', async () => {
+      prisma.idempotencyRecord.create.mockResolvedValue({ id: 'rec-ext-2' });
+      prisma.idempotencyRecord.deleteMany.mockResolvedValue({ count: 1 });
+
+      const handler = vi
+        .fn()
+        .mockRejectedValue(new ConflictException('Hold expired'));
+
+      await expect(
+        service.executeExternal(baseParams, handler),
+      ).rejects.toThrow('Hold expired');
+      expect(prisma.idempotencyRecord.deleteMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 'rec-ext-2',
+            status: 'PROCESSING',
+          }),
+        }),
+      );
+    });
+  });
 });
