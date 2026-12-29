@@ -11,3 +11,7 @@ export interface IdempotencyResult<T> {
   statusCode: number;
   replayed: boolean;
 }
+
+export type ClaimResult<T> =
+  | { replayed: true; result: IdempotencyResult<T> }
+  | { replayed: false; id: string; lockedUntil: Date };

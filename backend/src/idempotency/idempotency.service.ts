@@ -6,6 +6,7 @@ import {
 import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client.js';
 import type {
+  ClaimResult,
   IdempotencyExecuteParams,
   IdempotencyResult,
 } from './types/exec.js';
@@ -45,14 +46,11 @@ export class IdempotencyService {
     return createHash('sha256').update(serialized).digest('hex');
   }
 
-  async execute<T extends Prisma.InputJsonValue>(
+  private async claim<T extends Prisma.InputJsonValue>(
     params: IdempotencyExecuteParams,
-    handler: (tx: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<IdempotencyResult<T>> {
+  ): Promise<ClaimResult<T>> {
     const { userId, key, endpoint, payload, statusCode } = params;
     const requestHash = this.hashPayload(payload);
-
-    let claimedRecord: { id: string; lockedUntil: Date } | null = null;
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -70,8 +68,7 @@ export class IdempotencyService {
           },
           select: { id: true },
         });
-        claimedRecord = { id: created.id, lockedUntil };
-        break;
+        return { replayed: false, id: created.id, lockedUntil };
       } catch (error) {
         if (
           !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -108,9 +105,12 @@ export class IdempotencyService {
 
         if (existing.status === 'COMPLETED') {
           return {
-            data: existing.responseBody as T,
-            statusCode: existing.statusCode ?? statusCode,
             replayed: true,
+            result: {
+              data: existing.responseBody as T,
+              statusCode: existing.statusCode ?? statusCode,
+              replayed: true,
+            },
           };
         }
 
@@ -134,8 +134,11 @@ export class IdempotencyService {
           });
 
           if (taken.count === 1) {
-            claimedRecord = { id: existing.id, lockedUntil: nextLockedUntil };
-            break;
+            return {
+              replayed: false,
+              id: existing.id,
+              lockedUntil: nextLockedUntil,
+            };
           }
 
           if (attempt === 0) continue;
@@ -147,13 +150,28 @@ export class IdempotencyService {
       }
     }
 
-    if (!claimedRecord) {
-      throw new ConflictException(
-        'Request with this Idempotency-Key is already in progress',
-      );
-    }
+    throw new ConflictException(
+      'Request with this Idempotency-Key is already in progress',
+    );
+  }
 
-    const { id: recordId, lockedUntil } = claimedRecord;
+  private async release(id: string, lockedUntil: Date): Promise<void> {
+    try {
+      await this.prisma.idempotencyRecord.deleteMany({
+        where: { id, status: 'PROCESSING', lockedUntil },
+      });
+    } catch {}
+  }
+
+  async execute<T extends Prisma.InputJsonValue>(
+    params: IdempotencyExecuteParams,
+    handler: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<IdempotencyResult<T>> {
+    const claimed = await this.claim<T>(params);
+    if (claimed.replayed) return claimed.result;
+
+    const { id: recordId, lockedUntil } = claimed;
+    const { statusCode } = params;
 
     try {
       const data = await this.prisma.$transaction(
@@ -188,21 +206,41 @@ export class IdempotencyService {
         },
       );
 
-      return {
-        data,
-        statusCode,
-        replayed: false,
-      };
+      return { data, statusCode, replayed: false };
     } catch (error) {
-      try {
-        await this.prisma.idempotencyRecord.deleteMany({
-          where: {
-            id: recordId,
-            status: 'PROCESSING',
-            lockedUntil,
+      await this.release(recordId, lockedUntil);
+      throw error;
+    }
+  }
+
+  async executeExternal<T extends Prisma.InputJsonValue>(
+    params: IdempotencyExecuteParams,
+    handler: () => Promise<T>,
+  ): Promise<IdempotencyResult<T>> {
+    const claimed = await this.claim<T>(params);
+    if (claimed.replayed) return claimed.result;
+
+    const { id: recordId, lockedUntil } = claimed;
+    const { statusCode } = params;
+
+    try {
+      const data = await handler();
+
+      await this.prisma.idempotencyRecord
+        .updateMany({
+          where: { id: recordId, status: 'PROCESSING', lockedUntil },
+          data: {
+            status: 'COMPLETED',
+            statusCode,
+            responseBody: data,
+            lockedUntil: null,
           },
-        });
-      } catch {}
+        })
+        .catch(() => {});
+
+      return { data, statusCode, replayed: false };
+    } catch (error) {
+      await this.release(recordId, lockedUntil);
       throw error;
     }
   }
