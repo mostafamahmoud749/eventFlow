@@ -5,6 +5,7 @@ import { IdempotencyModule } from '../idempotency/idempotency.module.js';
 import { PaymentModule } from '../payment/payment.module.js';
 import { BookingsService } from './bookings.service.js';
 import { BookingsController } from './bookings.controller.js';
+import { StripeWebhookController } from './stripe-webhook.controller.js';
 
 @Module({
   imports: [
@@ -12,7 +13,7 @@ import { BookingsController } from './bookings.controller.js';
     PaymentModule,
     BullModule.registerQueue({ name: HOLD_EXPIRY_QUEUE }),
   ],
-  controllers: [BookingsController],
+  controllers: [BookingsController, StripeWebhookController],
   providers: [BookingsService],
 })
 export class BookingsModule {}

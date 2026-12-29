@@ -38,7 +38,7 @@ Production-oriented NestJS backend for **Event Flow**, focused on concurrency-sa
 - [ ] **Phase 6 — Checkout & Bookings (Stripe):**
   - [x] **6.1 — DB Guard & Stripe Setup:** Partial unique index `Payment_bookingId_success_key` on `Payment(bookingId) WHERE status = 'SUCCESS'` (Prisma `partialIndexes`), `stripe` SDK installed, `rawBody: true` enabled in `main.ts`, `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` Zod-validated in `env.schema.ts`.
   - [x] **6.2 — Start Payment:** `POST /bookings/:id/payment-intent` (JWT + `Idempotency-Key` via `IdempotencyService.executeExternal`, row lock hold, create/reuse Stripe `PaymentIntent` in `EGP` piasters, save `PENDING` `Payment` with concurrent race & expiry cancel guards).
-  - [ ] **6.3 — Stripe Webhook:** `POST /webhooks/stripe` (`stripe-signature` verification, atomic `CONFIRMED` + `BOOKED` + QR `Ticket`s + cancel expiry job, auto-refund if hold expired, `FAILED` on payment failure keeping hold alive).
+  - [x] **6.3 — Stripe Webhook:** `POST /webhooks/stripe` (`stripe-signature` verification via `rawBody`, atomic `CONFIRMED` + `BOOKED` + QR `Ticket`s + cancel BullMQ expiry job, idempotent auto-refund if hold expired/cancelled, `FAILED` on payment failure keeping hold alive).
   - [ ] **6.4 — Bookings & Tickets API:** `GET /bookings`, `GET /bookings/:id`, and organizer reservations list.
   - [ ] **6.5 — Frontend Stripe Checkout & Tickets UI:** Stripe `PaymentElement` in Checkout + wire confirmation, My Tickets, and Reservations.
   - [ ] **6.6 — Tests:** Unit + E2E tests for webhook signatures, duplicate deliveries, retry after failure, and late-payment auto-refund.
