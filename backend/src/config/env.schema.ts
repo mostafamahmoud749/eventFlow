@@ -8,6 +8,26 @@ const optionalStripeEnv = (pattern: RegExp, message: string) =>
     .transform((val) => (val === '' ? undefined : val))
     .pipe(z.string().regex(pattern, message).optional());
 
+const optionalEnvBoolean = (name: string) =>
+  z.preprocess(
+    (val) => {
+      if (val === undefined) return undefined;
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') {
+        const normalized = val.trim().toLowerCase();
+        if (normalized === '') return undefined;
+        if (normalized === 'true' || normalized === '1') return true;
+        if (normalized === 'false' || normalized === '0') return false;
+      }
+      return val;
+    },
+    z
+      .boolean({
+        error: `${name} must be a boolean ("true" or "false")`,
+      })
+      .optional(),
+  );
+
 export const envSchema = z
   .object({
     NODE_ENV: z
@@ -34,6 +54,7 @@ export const envSchema = z
       /^whsec_/,
       'STRIPE_WEBHOOK_SECRET must start with whsec_',
     ),
+    SWAGGER_ENABLED: optionalEnvBoolean('SWAGGER_ENABLED'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production') {
@@ -52,7 +73,11 @@ export const envSchema = z
         });
       }
     }
-  });
+  })
+  .transform((env) => ({
+    ...env,
+    SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 

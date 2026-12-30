@@ -66,4 +66,101 @@ describe('validateEnv', () => {
       }),
     ).toThrow(/STRIPE_WEBHOOK_SECRET is required in production/);
   });
+
+  describe('SWAGGER_ENABLED', () => {
+    it('defaults to true outside production and false in production', () => {
+      expect(
+        validateEnv({ ...BASE_ENV, NODE_ENV: 'development' }).SWAGGER_ENABLED,
+      ).toBe(true);
+      expect(
+        validateEnv({ ...BASE_ENV, NODE_ENV: 'test' }).SWAGGER_ENABLED,
+      ).toBe(true);
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'development',
+          SWAGGER_ENABLED: '   ',
+        }).SWAGGER_ENABLED,
+      ).toBe(true);
+
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'production',
+          STRIPE_SECRET_KEY: 'sk_live_1234567890',
+          STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+        }).SWAGGER_ENABLED,
+      ).toBe(false);
+    });
+
+    it('parses string and boolean values cleanly without treating "false" as true', () => {
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'development',
+          SWAGGER_ENABLED: 'false',
+        }).SWAGGER_ENABLED,
+      ).toBe(false);
+
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'development',
+          SWAGGER_ENABLED: ' FALSE ',
+        }).SWAGGER_ENABLED,
+      ).toBe(false);
+
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'development',
+          SWAGGER_ENABLED: '0',
+        }).SWAGGER_ENABLED,
+      ).toBe(false);
+
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'development',
+          SWAGGER_ENABLED: false,
+        }).SWAGGER_ENABLED,
+      ).toBe(false);
+
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'production',
+          STRIPE_SECRET_KEY: 'sk_live_1234567890',
+          STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+          SWAGGER_ENABLED: 'true',
+        }).SWAGGER_ENABLED,
+      ).toBe(true);
+
+      expect(
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'production',
+          STRIPE_SECRET_KEY: 'sk_live_1234567890',
+          STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+          SWAGGER_ENABLED: '1',
+        }).SWAGGER_ENABLED,
+      ).toBe(true);
+    });
+
+    it('rejects non-boolean string values', () => {
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          SWAGGER_ENABLED: 'yes',
+        }),
+      ).toThrow(/SWAGGER_ENABLED/);
+
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          SWAGGER_ENABLED: '2',
+        }),
+      ).toThrow(/SWAGGER_ENABLED/);
+    });
+  });
 });

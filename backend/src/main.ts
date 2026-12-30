@@ -4,8 +4,8 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import type { Env } from './config/env.schema.js';
+import { createHelmetMiddleware, setupSwagger } from './docs/swagger.js';
 import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
-import helmet from 'helmet';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -16,6 +16,7 @@ async function bootstrap() {
 
   const nodeEnv = config.get('NODE_ENV', { infer: true });
   const port = config.get('PORT', { infer: true });
+  const swaggerEnabled = config.get('SWAGGER_ENABLED', { infer: true });
   const corsOrigins = config
     .get('CORS_ORIGIN', { infer: true })
     .split(',')
@@ -23,7 +24,7 @@ async function bootstrap() {
     .filter(Boolean);
 
   app.set('trust proxy', 1);
-  app.use(helmet());
+  app.use(createHelmetMiddleware({ swaggerEnabled }));
 
   app.enableCors({
     origin: corsOrigins,
@@ -31,6 +32,8 @@ async function bootstrap() {
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
     maxAge: 600,
   });
+
+  const swagger = setupSwagger(app, config);
 
   const redisIoAdapter = new RedisIoAdapter(app, {
     corsOrigins,
@@ -64,6 +67,11 @@ async function bootstrap() {
 
   logger.log(`API listening on port ${port}`);
   logger.log(`CORS allowed origins: ${corsOrigins.join(', ')}`);
+  if (swagger.enabled) {
+    logger.log(
+      `OpenAPI docs available at http://localhost:${port}${swagger.docsPath} (JSON: ${swagger.jsonPath})`,
+    );
+  }
 }
 
 await bootstrap();
