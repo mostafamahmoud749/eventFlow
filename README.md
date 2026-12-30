@@ -1,22 +1,24 @@
 # EventFlow
 
-An event discovery, organizer management, and seat-reservation platform built with a **NestJS, TypeScript, PostgreSQL, and Prisma** backend and a **Next.js (App Router)** frontend.
+An event discovery, organizer management, and real-time seat-reservation platform built with a **NestJS 12, TypeScript, PostgreSQL 16, Prisma 7, Redis 7, BullMQ, Socket.IO, and Stripe** backend and a **Next.js 15 (App Router)** frontend.
 
-The backend focuses on real ticketing-system failure modes: concurrent seat selection, deadlock prevention, idempotent mutations, database-enforced invariants, and role-based access control.
+The backend is engineered around real ticketing-system failure modes: concurrent seat contention, deterministic deadlock prevention, transactional idempotency, delayed TTL hold expiration, webhook-driven payment confirmation with auto-refunds, and multi-instance real-time seat updates.
 
-> **Status:** Actively in development. Auth, catalog, event/seat-map APIs, concurrency-safe seat holds, and transactional idempotency are implemented. Redis + BullMQ delayed hold expiry, checkout/ticket issuance, Socket.IO seat updates, real-PostgreSQL concurrency tests, and backend deployment are next (see [Roadmap](#roadmap)).
+> **Status:** Complete across all 8 backend engineering phases and full-stack frontend integration (authentication & RBAC, event discovery, live Socket.IO seat maps, concurrency-safe holds with BullMQ auto-expiry, Stripe `PaymentElement` checkout & QR tickets, organizer management, OpenAPI 3.1 docs, multi-stage Docker build, and GitHub Actions CI). See [Roadmap](#roadmap).
 
 ---
 
 ## Architecture Highlights
 
 - **Pessimistic seat locking & deadlock prevention:** `POST /holds` locks target seat rows inside a PostgreSQL transaction using sorted `ORDER BY id ASC FOR UPDATE`, acquires a `FOR SHARE` lock on the parent `Event` row to prevent concurrent event edits/cancellations, and uses transaction-scoped PostgreSQL advisory locks (`pg_advisory_xact_lock`) to enforce per-user active seat limits (max 10 seats per event).
-- **Transactional idempotency:** Mutations accepting `Idempotency-Key` run through `IdempotencyService`, which stores canonical SHA-256 request hashes (`422` on payload mismatch), uses a 60-second `PROCESSING` lease with fenced compare-and-swap takeover for crash recovery, and commits the cached `2xx` response atomically inside the same database transaction as the business mutation.
-- **Database-enforced invariants:** Financial math (`totalPrice = subtotal + serviceFee`, `Decimal(10, 2)`, integer-cent calculation) and seat ownership (`AVAILABLE` requires `currentBookingId IS NULL`; `HELD`/`BOOKED` requires `currentBookingId IS NOT NULL`) are enforced directly in PostgreSQL via `CHECK` constraints alongside `onDelete: Restrict` on financial relations and an append-only `BookingEvent` audit log.
-- **Hardened authentication & RBAC:** JWT access tokens with `AuthGuard` + `RolesGuard` (`ATTENDEE`, `ORGANIZER`, `ADMIN`), bcrypt password hashing (12 rounds), login timing-leak mitigation (dummy bcrypt hash comparison to prevent email enumeration), and atomic single-use SHA-256 refresh token rotation.
-- **Strict validation everywhere:** Zod v4 schemas validate HTTP bodies, params, query strings, and startup environment variables (`env.schema.ts` fails fast on boot).
+- **Transactional & external idempotency:** Mutations accepting `Idempotency-Key` (`POST /holds` and `POST /bookings/:id/payment-intent`) run through `IdempotencyService`, storing canonical SHA-256 request hashes (`422` on payload mismatch), using a 60-second `PROCESSING` lease with fenced compare-and-swap crash recovery (`409` on in-flight duplicates), and committing cached `2xx` responses atomically for DB-only mutations.
+- **Delayed TTL hold expiry & safety-net sweeper:** Holds expire automatically via BullMQ delayed jobs backed by Redis 7 (`--appendonly yes --maxmemory-policy noeviction`), paired with a 60-second repeatable sweeper (`sweepOverdueHolds`) that atomically releases overdue holds if a job is ever missed.
+- **Stripe checkout, HMAC webhooks & auto-refunds:** `POST /bookings/:id/payment-intent` creates or reuses `PaymentIntent`s in `EGP` piasters for Stripe `PaymentElement`. `POST /webhooks/stripe` verifies `stripe-signature` against raw request bodies, atomically confirms bookings and issues `EF-*` QR tickets, guards against double-confirmation with a partial unique index (`Payment_bookingId_success_key`), and issues idempotent Stripe auto-refunds if a late payment succeeds after hold expiry/cancellation.
+- **Real-time seat map updates:** Socket.IO `/seats` namespace backed by `@socket.io/redis-adapter` broadcasts public-only `seats:updated` deltas strictly post-commit on hold, release, expiry, and booking confirmation. The frontend `useEventSeatsSocket` hook patches seat state in place and resyncs on reconnect.
+- **Rate limiting, health probe & OpenAPI 3.1 docs:** Distributed Redis Lua rate limiting (`@nestjs/throttler` + `HttpThrottlerGuard`), `GET /health` probing Postgres and Redis concurrently (`200`/`503`), and interactive Swagger UI at `GET /docs` + raw OpenAPI 3.1.0 JSON at `GET /docs-json` generated directly from existing Zod v4 schemas via `z.toJSONSchema()`.
+- **Database-enforced invariants & hardened auth/RBAC:** PostgreSQL `CHECK` constraints (`Booking_amounts_check`, `Seat_status_booking_check`), `onDelete: Restrict` on financial relations, append-only `BookingEvent` audit trail, bcrypt (12 rounds) with login timing-leak mitigation, atomic single-use SHA-256 refresh token rotation (`DELETE ... RETURNING`), and `AuthGuard` + `RolesGuard` (`ATTENDEE`, `ORGANIZER`, `ADMIN`).
 
-For the full schema design and transaction invariants, see [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md).
+For the full schema design, transaction invariants, and phase history, see [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md) and [backend/README.md](backend/README.md).
 
 ---
 
@@ -24,9 +26,9 @@ For the full schema design and transaction invariants, see [backend/ARCHITECTURE
 
 | Layer | Technologies |
 | --- | --- |
-| **Backend** | Node.js, TypeScript (strict ESM), NestJS 12, PostgreSQL 16, Prisma 7 (`@prisma/adapter-pg`), Zod v4, JWT, bcrypt, Helmet |
-| **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Axios, Lucide React |
-| **Testing & Tooling** | Vitest, Oxlint, ESLint, Prettier, Docker Compose |
+| **Backend** | Node.js 22, TypeScript 6 (strict ESM), NestJS 12, PostgreSQL 16, Prisma 7 (`@prisma/adapter-pg`, `partialIndexes`), Redis 7 (`ioredis`), BullMQ 6, Socket.IO 4 (`@socket.io/redis-adapter`), Stripe SDK, Zod v4, JWT, bcrypt, Helmet, `@nestjs/throttler`, `swagger-ui-express` (OpenAPI 3.1) |
+| **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Axios, Socket.IO Client, Stripe Elements (`@stripe/stripe-js`, `@stripe/react-stripe-js`), Lucide React |
+| **Testing, Tooling & CI** | Vitest, Supertest, Oxlint (type-aware), ESLint, Prettier, Docker (multi-stage `migrator` & `runner`), Docker Compose, GitHub Actions |
 
 ---
 
@@ -34,26 +36,37 @@ For the full schema design and transaction invariants, see [backend/ARCHITECTURE
 
 ```text
 eventFlow/
-├── backend/                  # NestJS + Prisma + PostgreSQL API
-│   ├── prisma/               # Prisma schema & SQL migrations (incl. CHECK constraints)
+├── .github/
+│   └── workflows/
+│       └── ci.yml            # GitHub Actions CI (backend lint/build/unit/E2E + frontend lint/typecheck)
+├── backend/                  # NestJS 12 + Prisma 7 + PostgreSQL 16 + Redis 7 API
+│   ├── prisma/               # Prisma schema & SQL migrations (CHECK constraints + partial unique index)
 │   ├── src/
-│   │   ├── auth/             # JWT auth, atomic refresh rotation, AuthGuard & RolesGuard
+│   │   ├── auth/             # JWT auth, atomic DELETE ... RETURNING refresh rotation, AuthGuard & RolesGuard
 │   │   ├── categories/       # Event categories CRUD
 │   │   ├── venues/           # Venues CRUD & filtering
 │   │   ├── events/           # Public catalog + organizer create/update/publish/cancel/delete
 │   │   ├── seats/            # Auto-generated tiered seat grids & live seat map API
-│   │   ├── holds/            # Concurrency-safe seat holds (POST/GET/DELETE /holds)
-│   │   ├── idempotency/      # Transactional Idempotency-Key engine with lease recovery
+│   │   ├── holds/            # Concurrency-safe seat holds + BullMQ delayed expiry & 60s sweeper
+│   │   ├── idempotency/      # Transactional & external Idempotency-Key engine with lease recovery
+│   │   ├── payment/          # Stripe PaymentIntents, webhook HMAC verification & idempotent refunds
+│   │   ├── bookings/         # Checkout payment-intent, Stripe webhook controller, bookings & QR tickets
+│   │   ├── realtime/         # Socket.IO /seats gateway, RealtimeService & RedisIoAdapter pub/sub
+│   │   ├── docs/             # OpenAPI 3.1 builder from Zod v4 schemas, Swagger UI & route-scoped Helmet CSP
 │   │   ├── prisma/           # Global PrismaService + idempotent database seed
 │   │   ├── config/           # Zod-validated environment config
-│   │   └── common/           # ZodValidationPipe, UUID/pagination/idempotency DTOs
-│   ├── docker-compose.yml    # Local PostgreSQL 16 container
+│   │   └── common/           # ZodValidationPipe, Redis throttler + HttpThrottlerGuard, shared DTOs
+│   ├── test/                 # 9 live PostgreSQL + Redis E2E suites (51 tests)
+│   ├── Dockerfile            # Multi-stage non-root Alpine build (migrator + runner with /health probe)
+│   ├── docker-compose.yml    # Local PostgreSQL 16 & Redis 7 (AOF + noeviction)
 │   ├── ARCHITECTURE.md       # Detailed schema, invariants, and phase checklist
-│   └── README.md             # Backend setup, endpoints, and testing guide
+│   └── README.md             # Backend setup, full API/Socket.IO reference, Docker & testing guide
 └── frontend/                 # Next.js 15 web client
-    ├── app/                  # Public pages, seat map, checkout, account & organizer dashboard
-    ├── components/           # Feature UI components
-    ├── lib/api/              # Axios client with JWT refresh + API modules (auth, catalog, events, seats)
+    ├── app/                  # Public pages, live seat map, Stripe checkout, tickets & organizer dashboard
+    ├── components/           # Feature UI (SeatSelection, Checkout, StripePaymentForm, MyTickets, Dashboard)
+    ├── lib/
+    │   ├── api/              # Axios client with single-flight JWT refresh + auth/catalog/events/seats/holds/bookings APIs
+    │   └── socket/           # useEventSeatsSocket hook for /seats live updates & reconnect resync
     └── types/                # Shared TypeScript domain contracts
 ```
 
@@ -63,9 +76,10 @@ eventFlow/
 
 ### Prerequisites
 - Node.js 22+ and npm
-- Docker & Docker Compose (for local PostgreSQL 16)
+- Docker & Docker Compose (for local PostgreSQL 16 and Redis 7)
+- *(Optional)* [Stripe CLI](https://docs.stripe.com/stripe-cli) for local Stripe test checkout webhooks
 
-### 1. Start PostgreSQL & the Backend API
+### 1. Start PostgreSQL 16, Redis 7 & the Backend API
 
 ```bash
 cd backend
@@ -78,8 +92,11 @@ npm run db:seed
 npm run start:dev
 ```
 
-The API listens on `http://localhost:3001`.  
-See [backend/README.md](backend/README.md) for the full endpoint reference, environment variables, and seeded accounts (`admin@eventflow.dev`, `organizer@eventflow.dev`, `attendee@eventflow.dev` — password: `Password123!`).
+- **API:** `http://localhost:3001`
+- **Health Probe:** `http://localhost:3001/health`
+- **Interactive Swagger UI:** `http://localhost:3001/docs` (OpenAPI 3.1 JSON at `/docs-json`)
+
+See [backend/README.md](backend/README.md) for the complete REST & Socket.IO reference, all environment variables, optional Stripe CLI webhook forwarding (`stripe listen --forward-to localhost:3001/webhooks/stripe`), Docker production build commands, and seeded accounts (`admin@eventflow.dev`, `organizer@eventflow.dev`, `attendee@eventflow.dev` — password: `Password123!`).
 
 ### 2. Start the Frontend
 
@@ -87,43 +104,46 @@ In a second terminal:
 
 ```bash
 cd frontend
+cp .env.example .env.local   # Optional: set NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY for live Stripe card checkout
 npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The frontend defaults to `NEXT_PUBLIC_API_URL=http://localhost:3001`.
-
-> **Frontend integration note:** Authentication, categories/venues, public event discovery, seat map loading, and organizer event management (create, edit, publish, cancel) are wired to the local NestJS API. Holds/checkout UI wiring and live backend hosting are in progress.
+Open `http://localhost:3000`. The frontend defaults to `NEXT_PUBLIC_API_URL=http://localhost:3001` and is wired end-to-end across authentication, event discovery, live Socket.IO seat maps, seat holds, Stripe `PaymentElement` checkout, QR tickets, and the organizer dashboard.
 
 ---
 
-## Running Checks & Tests
+## Testing & CI
 
 ```bash
-# Backend
+# Backend (ensure Postgres 16 & Redis 7 are running via `docker compose up -d` for E2E)
 cd backend
-npm test          # 14 Vitest unit test suites (mocked Prisma)
+npm test          # 28 Vitest unit test suites (228 tests, mocked Prisma/Redis/Stripe)
+npm run test:e2e  # 9 live PostgreSQL + Redis E2E suites (51 tests)
 npm run lint      # Oxlint (type-aware)
 npm run build     # NestJS production build
 
 # Frontend
 cd frontend
-npm run lint
-npm run typecheck
-npm run build
+npm run lint      # ESLint
+npm run typecheck # TypeScript --noEmit
+npm run build     # Next.js production build
 ```
+
+- **GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` with two jobs:
+  - **Backend:** Spins up PostgreSQL 16 and Redis 7 service containers, runs `npm ci`, `npm run db:generate`, `npx prisma migrate deploy`, `npm run lint`, `npm run build`, `npm test`, and `npm run test:e2e`.
+  - **Frontend:** Runs `npm ci`, `npm run lint`, and `npm run typecheck`.
+- **Docker:** Production multi-stage `migrator` and `runner` build/run commands are documented in [backend/README.md#docker-production-build](backend/README.md#docker-production-build).
 
 ---
 
 ## Roadmap
 
-- [x] **Phase 1 — Scaffolding & Infra:** NestJS app, strict TypeScript, Zod validation & env schema, Docker Compose (PostgreSQL 16), global `PrismaModule`.
+- [x] **Phase 1 — Scaffolding & Infra:** NestJS 12 app, strict TypeScript ESM, Zod v4 validation & env schema, Docker Compose (PostgreSQL 16 & Redis 7), global `PrismaModule`.
 - [x] **Phase 2 — Database Schema & Migrations:** Full Prisma schema (`User`, `RefreshToken`, `Category`, `Venue`, `Event`, `TicketClass`, `Seat`, `Booking`, `BookingSeat`, `Payment`, `Ticket`, `Refund`, `BookingEvent`, `IdempotencyRecord`), SQL `CHECK` constraints, and idempotent seed script.
-- [x] **Phase 3 — Auth & RBAC:** Registration, login with timing-leak mitigation, atomic SHA-256 refresh token rotation, logout, `/auth/me`, and role guards.
+- [x] **Phase 3 — Auth & RBAC:** Registration, login with timing-leak mitigation, atomic SHA-256 refresh token rotation (`DELETE ... RETURNING`), logout, `/auth/me`, and role guards (`ATTENDEE`, `ORGANIZER`, `ADMIN`).
 - [x] **Phase 4 — Events, Catalog & Seat Maps:** Categories/Venues CRUD, public event search/filter/pagination, live seat grid endpoint, organizer lifecycle management with `SELECT ... FOR UPDATE`, and frontend integration.
-- [ ] **Phase 5 — Concurrency-Safe Holds & Expiry:**
-  - [x] `POST /holds`, `GET /holds`, `GET /holds/:id`, `DELETE /holds/:id` with sorted `FOR UPDATE`, `FOR SHARE`, advisory locks, transactional `IdempotencyService`, and unit test coverage.
-  - [ ] Redis + BullMQ delayed TTL expiry worker to automatically release expired `HELD` seats back to `AVAILABLE` *(currently expired holds report `EXPIRED` on `GET /holds/:id` and are released via `DELETE /holds/:id`)*.
-- [ ] **Phase 6 — Checkout & Bookings:** `POST /bookings/:id/pay`, payment confirmation, ticket QR issuance, user booking history, and frontend checkout wiring.
-- [ ] **Phase 7 — Real-Time Seat Updates:** Socket.IO gateway with per-event rooms broadcasting `seats:updated` on hold, confirm, and expiry.
-- [ ] **Phase 8 — Integration Tests & Production Polish:** Real-PostgreSQL parallel concurrency & deadlock tests, idempotency replay/expiry integration tests, `/health` check, rate limiting, OpenAPI/Swagger docs, GitHub Actions CI, and live backend deployment.
+- [x] **Phase 5 — Concurrency-Safe Holds & Expiry:** `POST/GET/DELETE /holds` with sorted `ORDER BY id ASC FOR UPDATE`, `Event FOR SHARE`, advisory-lock quotas, transactional `IdempotencyService`, and Redis 7 + BullMQ v6 delayed TTL expiry worker with a 60-second safety-net sweeper.
+- [x] **Phase 6 — Checkout & Bookings (Stripe):** `POST /bookings/:id/payment-intent`, Stripe `PaymentElement` checkout UI, HMAC-verified `POST /webhooks/stripe` with atomic QR ticket issuance and late-payment auto-refunds, `Payment_bookingId_success_key` partial unique index, and attendee/organizer bookings & tickets APIs.
+- [x] **Phase 7 — Real-Time Seat Updates:** Socket.IO `/seats` namespace with `RedisIoAdapter` pub/sub scaling, post-commit `seats:updated` broadcasts across all 4 seat lifecycle transitions, and frontend `useEventSeatsSocket` integration with live patching and reconnect resync.
+- [x] **Phase 8 — Verification & Portfolio Polish:** High-contention concurrency/deadlock/idempotency/expiry-race E2E tests, live Auth/RBAC & Events E2E suites, `GET /health` Postgres+Redis probe, distributed Redis rate limiting, OpenAPI 3.1 / Swagger UI generated from Zod v4 schemas, multi-stage non-root `Dockerfile`, GitHub Actions CI, and full documentation overhaul.
