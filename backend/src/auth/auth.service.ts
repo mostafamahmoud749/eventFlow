@@ -171,16 +171,12 @@ export class AuthService {
   async refreshTokens(refreshToken: RefreshDto) {
     const tokenHash = this.hashToken(refreshToken.refreshToken);
 
-    const tokens = await this.prisma.$transaction(async (tx) => {
-      let token;
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      let token: { userId: string; expiresAt: Date };
       try {
         token = await tx.refreshToken.delete({
           where: { tokenHash },
-          include: {
-            user: {
-              select: { id: true, email: true, role: true },
-            },
-          },
+          select: { userId: true, expiresAt: true },
         });
       } catch (error) {
         if (
@@ -193,23 +189,38 @@ export class AuthService {
       }
 
       if (token.expiresAt <= new Date()) {
-        return null;
+        return { status: 'expired' as const };
       }
 
-      return this.generateUserTokens(
+      const user = await tx.user.findUnique({
+        where: { id: token.userId },
+        select: { id: true, email: true, role: true },
+      });
+
+      if (!user) {
+        return { status: 'missing_user' as const };
+      }
+
+      const tokens = await this.generateUserTokens(
         {
-          sub: token.user.id,
-          email: token.user.email,
-          role: token.user.role,
+          sub: user.id,
+          email: user.email,
+          role: user.role,
         },
         tx,
       );
+
+      return { status: 'ok' as const, tokens };
     });
 
-    if (!tokens) {
+    if (outcome.status === 'expired') {
       throw new UnauthorizedException('Refresh token expired');
     }
 
-    return tokens;
+    if (outcome.status === 'missing_user') {
+      throw new UnauthorizedException('User not found');
+    }
+
+    return outcome.tokens;
   }
 }

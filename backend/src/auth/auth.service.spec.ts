@@ -20,6 +20,9 @@ function sha256(value: string) {
 
 function createPrismaMock() {
   const tx = {
+    user: {
+      findUnique: vi.fn(),
+    },
     refreshToken: {
       delete: vi.fn(),
       create: vi.fn(),
@@ -206,14 +209,15 @@ describe('AuthService', () => {
   });
 
   describe('refreshTokens', () => {
-    it('deletes the old token and stores a rotated token pair in one transaction', async () => {
+    it('deletes the old token atomically and stores a rotated token pair in one transaction', async () => {
       tx.refreshToken.delete.mockResolvedValue({
+        userId: sampleUser.id,
         expiresAt: new Date(Date.now() + 60_000),
-        user: {
-          id: sampleUser.id,
-          email: sampleUser.email,
-          role: sampleUser.role,
-        },
+      });
+      tx.user.findUnique.mockResolvedValue({
+        id: sampleUser.id,
+        email: sampleUser.email,
+        role: sampleUser.role,
       });
       tx.refreshToken.create.mockResolvedValue({});
 
@@ -221,11 +225,14 @@ describe('AuthService', () => {
         refreshToken: 'old-refresh-token',
       });
 
-      expect(tx.refreshToken.delete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { tokenHash: sha256('old-refresh-token') },
-        }),
-      );
+      expect(tx.refreshToken.delete).toHaveBeenCalledWith({
+        where: { tokenHash: sha256('old-refresh-token') },
+        select: { userId: true, expiresAt: true },
+      });
+      expect(tx.user.findUnique).toHaveBeenCalledWith({
+        where: { id: sampleUser.id },
+        select: { id: true, email: true, role: true },
+      });
       expect(result.accessToken).toBe('signed-jwt');
       expect(tx.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -241,21 +248,32 @@ describe('AuthService', () => {
       await expect(
         service.refreshTokens({ refreshToken: 'unknown-token' }),
       ).rejects.toThrow(new UnauthorizedException('Invalid refresh token'));
+      expect(tx.user.findUnique).not.toHaveBeenCalled();
     });
 
     it('throws UnauthorizedException without issuing new tokens when refresh token is expired', async () => {
       tx.refreshToken.delete.mockResolvedValue({
+        userId: sampleUser.id,
         expiresAt: new Date(Date.now() - 1_000),
-        user: {
-          id: sampleUser.id,
-          email: sampleUser.email,
-          role: sampleUser.role,
-        },
       });
 
       await expect(
         service.refreshTokens({ refreshToken: 'expired-token' }),
       ).rejects.toThrow(new UnauthorizedException('Refresh token expired'));
+      expect(tx.user.findUnique).not.toHaveBeenCalled();
+      expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('throws UnauthorizedException without issuing new tokens when the token owner no longer exists', async () => {
+      tx.refreshToken.delete.mockResolvedValue({
+        userId: 'deleted-user',
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      tx.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.refreshTokens({ refreshToken: 'orphan-token' }),
+      ).rejects.toThrow(new UnauthorizedException('User not found'));
       expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
   });
