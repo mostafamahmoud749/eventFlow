@@ -3,17 +3,10 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import type { Server, ServerOptions } from 'socket.io';
+import type { RedisIoAdapterOptions } from './types/redis-io-adapter-options.js';
 
 const DEFAULT_REDIS_ADAPTER_KEY_PREFIX = 'eventflow:socket.io';
 const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
-
-export interface RedisIoAdapterOptions {
-  corsOrigins: string[];
-  redisHost: string;
-  redisPort: number;
-  keyPrefix?: string;
-  connectTimeoutMs?: number;
-}
 
 export class RedisIoAdapter extends IoAdapter {
   protected override readonly logger = new Logger(RedisIoAdapter.name);

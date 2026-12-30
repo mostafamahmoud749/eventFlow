@@ -94,8 +94,14 @@ describe('RedisIoAdapter', () => {
       connectTimeout: 5_000,
     });
     expect(mockPubClient.duplicate).toHaveBeenCalledTimes(1);
-    expect(mockPubClient.on).toHaveBeenCalledWith('error', expect.any(Function));
-    expect(mockSubClient.on).toHaveBeenCalledWith('error', expect.any(Function));
+    expect(mockPubClient.on).toHaveBeenCalledWith(
+      'error',
+      expect.any(Function),
+    );
+    expect(mockSubClient.on).toHaveBeenCalledWith(
+      'error',
+      expect.any(Function),
+    );
     expect(mockPubClient.connect).toHaveBeenCalledTimes(1);
     expect(mockSubClient.connect).toHaveBeenCalledTimes(1);
     expect(mockCreateAdapter).toHaveBeenCalledWith(
