@@ -2,11 +2,12 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
-import { seconds, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { seconds, ThrottlerModule } from '@nestjs/throttler';
 import { createIORedisClient, RedisConnection } from 'bullmq';
 import { Redis } from 'ioredis';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { HttpThrottlerGuard } from './common/throttler/http-throttler.guard.js';
 import { RedisThrottlerModule } from './common/throttler/redis-throttler.module.js';
 import { RedisThrottlerStorage } from './common/throttler/redis-throttler.storage.js';
 import { ConfigModule } from './config/config.module.js';
@@ -69,7 +70,7 @@ import { BookingsModule } from './bookings/bookings.module.js';
     AppService,
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: HttpThrottlerGuard,
     },
   ],
 })
