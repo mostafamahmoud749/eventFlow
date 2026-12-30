@@ -308,3 +308,18 @@ export type ApiErrorResponse = {
   error?: string;
   errors?: ApiValidationIssue[];
 };
+
+// ---------------------------------------------------------------------------
+// Phase 7: Real-Time Seat Updates (matches backend WebSocket contract)
+// ---------------------------------------------------------------------------
+
+export type SeatsUpdatedEvent = {
+  eventId: string;
+  seatIds: string[];
+  status: SeatStatus;
+  updatedAt: string;
+};
+
+export type RoomAck = { ok: true; eventId: string } | { ok: false; error: string };
+
+export type RealtimeConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
