@@ -7,6 +7,7 @@ import {
   Get,
   UseGuards,
 } from '@nestjs/common';
+import { seconds, Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { registerSchema } from './dto/register.dto.js';
 import type { RegisterDto } from './dto/register.dto.js';
@@ -24,18 +25,21 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
+  @Throttle({ default: { limit: 5, ttl: seconds(60) } })
   register(@Body(new ZodValidationPipe(registerSchema)) dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: seconds(60) } })
   login(@Body(new ZodValidationPipe(loginSchema)) dto: LoginDto) {
     return this.authService.login(dto);
   }
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: seconds(60) } })
   refresh(@Body(new ZodValidationPipe(refreshSchema)) dto: RefreshDto) {
     return this.authService.refreshTokens(dto);
   }

@@ -8,10 +8,12 @@ import {
   type RawBodyRequest,
   Req,
 } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { PaymentService } from '../payment/payment.service.js';
 import { BookingsService } from './bookings.service.js';
 
+@SkipThrottle()
 @Controller('webhooks')
 export class StripeWebhookController {
   constructor(

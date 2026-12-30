@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { seconds, Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
@@ -71,6 +72,7 @@ export class BookingsController {
   @Post(':id/payment-intent')
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard)
+  @Throttle({ default: { limit: 15, ttl: seconds(60) } })
   createPaymentIntent(
     @CurrentUser() user: JwtPayload,
     @Param('id', bookingIdPipe) bookingId: string,

@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { seconds, Throttle } from '@nestjs/throttler';
 import { HoldsService } from './holds.service.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
@@ -47,6 +48,7 @@ export class HoldsController {
 
   @Post()
   @UseGuards(AuthGuard)
+  @Throttle({ default: { limit: 30, ttl: seconds(60) } })
   createHold(
     @Body(new ZodValidationPipe(createHoldSchema)) dto: CreateHoldDto,
     @CurrentUser() user: JwtPayload,
