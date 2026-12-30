@@ -118,7 +118,7 @@ Open `http://localhost:3000`. The frontend defaults to `NEXT_PUBLIC_API_URL=http
 ```bash
 # Backend (ensure Postgres 16 & Redis 7 are running via `docker compose up -d` for E2E)
 cd backend
-npm test          # 28 Vitest unit test suites (228 tests, mocked Prisma/Redis/Stripe)
+npm test          # 28 Vitest unit test suites (229 tests, mocked Prisma/Redis/Stripe)
 npm run test:e2e  # 9 live PostgreSQL + Redis E2E suites (51 tests)
 npm run lint      # Oxlint (type-aware)
 npm run build     # NestJS production build

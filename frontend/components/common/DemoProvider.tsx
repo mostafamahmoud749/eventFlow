@@ -33,7 +33,7 @@ const sampleSeats = createSeats(events[0]).filter((seat) => ['C7', 'C8'].include
 const initialData: DemoData = {
   user: {
     name: 'Mostafa Mahmoud',
-    email: 'mostafa@example.com',
+    email: 'attendee@eventflow.dev',
     city: 'Damietta',
     notifications: true,
   },
@@ -46,15 +46,16 @@ const initialData: DemoData = {
       seats: sampleSeats,
       total: getTotals(sampleSeats).total,
       name: 'Mostafa Mahmoud',
-      email: 'mostafa@example.com',
+      email: 'attendee@eventflow.dev',
     },
   ],
   localEvents: [],
   hold: null,
   organization: {
     name: 'Nile Live',
-    email: 'hello@nilelive.example',
-    description: 'Bringing people together through unforgettable live music in Cairo.',
+    email: 'organizer@eventflow.dev',
+    description:
+      'Bringing people together through unforgettable live music and cultural nights across Egypt.',
   },
 };
 

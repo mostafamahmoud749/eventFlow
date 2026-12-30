@@ -114,13 +114,13 @@ All environment variables are validated strictly at startup in [`src/config/env.
 
 ### Seeded Local Accounts
 
-`npm run db:seed` is idempotent and creates sample categories, Egyptian venues, published/draft/cancelled events, tiered seat grids, confirmed bookings with QR tickets, and demo accounts (all with password `Password123!`):
+`npm run db:seed` is idempotent and creates sample categories, Egyptian venues (10 active + 1 unused for admin delete tests), upcoming/past published, draft, and cancelled events, tiered seat grids, confirmed bookings (including past checked-in `USED` tickets and a failed-card retry), a live 30-minute `PENDING` seat hold, expired/cancelled holds with Stripe auto-refunds, `BookingEvent` audit trails, `IdempotencyRecord` snapshots, and demo accounts (all with password `Password123!`):
 
 | Role | Email |
 | --- | --- |
 | `ADMIN` | `admin@eventflow.dev` |
 | `ORGANIZER` | `organizer@eventflow.dev` *(plus `sports@`, `studio@`, `stage@`, `arts@eventflow.dev`)* |
-| `ATTENDEE` | `attendee@eventflow.dev` |
+| `ATTENDEE` | `attendee@eventflow.dev` *(plus `sara.hassan@`, `omar.khalil@`, `layla.mansour@eventflow.dev`)* |
 
 ---
 
@@ -237,7 +237,7 @@ docker run --rm -p 3001:3001 --env-file .env eventflow-backend
 ## Scripts & Testing
 
 ```bash
-npm test              # Run 28 Vitest unit test suites (228 tests, mocked Prisma/Redis/Stripe)
+npm test              # Run 28 Vitest unit test suites (229 tests, mocked Prisma/Redis/Stripe)
 npm run test:watch    # Vitest unit tests in watch mode
 npm run test:cov      # Unit test coverage report
 npm run test:e2e      # Run 9 live PostgreSQL + Redis E2E suites (51 tests)

@@ -3,18 +3,29 @@
 import { useContext, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AudioLines, CheckCircle2 } from 'lucide-react';
+import { useAuth } from '@/components/auth/AuthProvider';
 import { DemoContext } from '@/components/common/DemoProvider';
 import Input from '@/components/common/Input';
 import Button from '@/components/common/Button';
 
 export default function OrganizationSettings() {
   const { data, setData, ready } = useContext(DemoContext);
+  const { user: authUser } = useAuth();
   const [form, setForm] = useState(data.organization);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    if (ready) setForm(data.organization);
-  }, [ready, data.organization]);
+    if (!ready) return;
+    if (authUser) {
+      setForm((prev) => ({
+        name: authUser.name,
+        email: authUser.email,
+        description: prev.description || data.organization.description,
+      }));
+    } else {
+      setForm(data.organization);
+    }
+  }, [ready, authUser, data.organization]);
 
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

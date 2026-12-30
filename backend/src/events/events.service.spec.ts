@@ -141,6 +141,7 @@ describe('EventsService', () => {
           where: expect.objectContaining({
             status: 'PUBLISHED',
             accessible: true,
+            startsAt: { gte: expect.any(Date) },
             venue: {
               is: { city: { equals: 'Cairo', mode: 'insensitive' } },
             },
@@ -152,6 +153,29 @@ describe('EventsService', () => {
       );
       expect(result[0]?.minPrice).toBe(150);
       expect(result[0]?.ticketClasses[1]?.price).toBe(300);
+    });
+
+    it('uses explicit from/to date bounds instead of defaulting startsAt to now', async () => {
+      prisma.event.findMany.mockResolvedValue([]);
+      const from = new Date('2026-01-01T00:00:00.000Z');
+      const to = new Date('2026-01-31T23:59:59.999Z');
+
+      await service.getEvents({
+        sort: 'recommended',
+        page: 1,
+        limit: 20,
+        from,
+        to,
+      });
+
+      expect(prisma.event.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: 'PUBLISHED',
+            startsAt: { gte: from, lte: to },
+          }),
+        }),
+      );
     });
   });
 

@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import { createHash } from 'node:crypto';
 import { hash } from 'bcrypt';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
   PrismaClient,
+  type BookingEventAction,
   type EventStatus,
   type Prisma,
   type Role,
@@ -11,6 +13,9 @@ import {
 const DEMO_PASSWORD = 'Password123!';
 const BCRYPT_ROUNDS = 12;
 const SERVICE_FEE_BPS = 500; // 5.00%
+const HOLD_TTL_MS = 10 * 60 * 1000; // 10 minutes standard hold window
+const DEMO_ACTIVE_HOLD_TTL_MS = 30 * 60 * 1000; // 30 minutes live demo hold
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function piastersToDecimal(piasters: number): string {
   return (piasters / 100).toFixed(2);
@@ -22,6 +27,47 @@ function parseSeatLabel(label: string): { row: string; number: number } {
     throw new Error(`Invalid seat label in seed data: ${label}`);
   }
   return { row: match[1], number: Number(match[2]) };
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalize(item));
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) {
+        sorted[key] = canonicalize(entry);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function hashPayload(payload: unknown): string {
+  const serialized = JSON.stringify(canonicalize(payload)) ?? 'null';
+  return createHash('sha256').update(serialized).digest('hex');
+}
+
+function deterministicHex(seed: string, length: number): string {
+  return createHash('sha256').update(seed).digest('hex').slice(0, length);
+}
+
+function buildSeedQrCode(bookingKey: string, seatLabel: string): string {
+  return `EF-${deterministicHex(`qr:${bookingKey}:${seatLabel}`, 16).toUpperCase()}`;
+}
+
+function buildStripeIntentId(seed: string): string {
+  return `pi_seed_${deterministicHex(`pi:${seed}`, 20)}`;
+}
+
+function buildStripeRefundId(seed: string): string {
+  return `re_seed_${deterministicHex(`re:${seed}`, 20)}`;
 }
 
 function getCairoUtcOffset(date: Date): string {
@@ -48,14 +94,22 @@ function cairoDateFromOffset(daysFromToday: number, time: string): Date {
   return new Date(`${y}-${m}-${d}T${time}:00${offset}`);
 }
 
-function daysUntilNextEgyptWeekend(): number {
+function daysUntilUpcomingEgyptWeekend(eveningTime = '19:00'): number {
+  const now = new Date();
   const cairoToday = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Cairo',
-  }).format(new Date());
+  }).format(now);
   const [year, month, day] = cairoToday.split('-').map(Number);
   const weekday = new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay();
+
   // Egypt weekend is Friday (5) and Saturday (6).
-  if (weekday === 5 || weekday === 6) return 0;
+  // Ensure the spotlight weekend event is always strictly in the future even if seeded Friday/Saturday night.
+  if (weekday === 5) {
+    return cairoDateFromOffset(0, eveningTime) > now ? 0 : 1;
+  }
+  if (weekday === 6) {
+    return cairoDateFromOffset(0, eveningTime) > now ? 0 : 6;
+  }
   return (5 - weekday + 7) % 7;
 }
 
@@ -64,6 +118,8 @@ type SeedUser = {
   name: string;
   role: Role;
   city: string;
+  phoneNumber: string;
+  notificationsEnabled?: boolean;
   bio?: string;
 };
 
@@ -94,7 +150,29 @@ type SeedEvent = {
   vipPrice: number;
   accessible: boolean;
   status: EventStatus;
-  bookedLabels?: string[];
+};
+
+type SeedBookingKind =
+  | 'CONFIRMED'
+  | 'CONFIRMED_AFTER_RETRY'
+  | 'PAST_CONFIRMED'
+  | 'ACTIVE_HOLD'
+  | 'EXPIRED_HOLD'
+  | 'EXPIRED_LATE_PAYMENT_REFUNDED'
+  | 'CANCELLED_HOLD'
+  | 'CANCELLED_EVENT_REFUNDED';
+
+type SeedBookingScenario = {
+  key: string;
+  eventSlug: string;
+  userEmail: string;
+  seatLabels: string[];
+  kind: SeedBookingKind;
+  createdHoursAgo: number;
+  attendeeNameOverride?: string;
+  attendeeEmailOverride?: string;
+  failureReason?: string;
+  refundReason?: string;
 };
 
 const SEED_USERS: SeedUser[] = [
@@ -103,48 +181,81 @@ const SEED_USERS: SeedUser[] = [
     name: 'EventFlow Admin',
     role: 'ADMIN',
     city: 'Cairo',
-    bio: 'Platform operations and venue curation for EventFlow.',
+    phoneNumber: '+201001000001',
+    bio: 'Platform operations, catalog governance, and venue curation for EventFlow.',
   },
   {
     email: 'organizer@eventflow.dev',
     name: 'Nile Live',
     role: 'ORGANIZER',
     city: 'Cairo',
-    bio: 'Bringing people together through unforgettable live music and cultural nights in Cairo.',
+    phoneNumber: '+201002000001',
+    bio: 'Bringing people together through unforgettable live music and cultural nights across Egypt.',
   },
   {
     email: 'sports@eventflow.dev',
     name: 'Cairo Sporting',
     role: 'ORGANIZER',
     city: 'Cairo',
-    bio: 'Match nights, tournaments, and stadium experiences across Egypt.',
+    phoneNumber: '+201002000002',
+    bio: 'Match nights, championships, and high-energy arena experiences across Cairo.',
   },
   {
     email: 'studio@eventflow.dev',
     name: 'The Clay Studio',
     role: 'ORGANIZER',
     city: 'Cairo',
-    bio: 'Hands-on ceramics, craft workshops, and creative afternoons in Zamalek.',
+    phoneNumber: '+201002000003',
+    bio: 'Hands-on ceramics, calligraphy workshops, and creative afternoons in Zamalek and Maadi.',
   },
   {
     email: 'stage@eventflow.dev',
     name: 'Cairo Stage',
     role: 'ORGANIZER',
     city: 'Cairo',
-    bio: 'Independent theatre productions and contemporary Egyptian storytelling.',
+    phoneNumber: '+201002000004',
+    bio: 'Independent theatre productions, live comedy, and contemporary Egyptian storytelling.',
   },
   {
     email: 'arts@eventflow.dev',
     name: 'Cairo Arts',
     role: 'ORGANIZER',
     city: 'Cairo',
-    bio: 'Exhibitions, photography walks, and visual arts showcases.',
+    phoneNumber: '+201002000005',
+    bio: 'Contemporary exhibitions, photography walks, and visual arts salons.',
   },
   {
     email: 'attendee@eventflow.dev',
     name: 'Mostafa Mahmoud',
     role: 'ATTENDEE',
     city: 'Damietta',
+    phoneNumber: '+201091234567',
+    bio: 'Live jazz regular, football fan, and weekend traveller between Damietta and Cairo.',
+  },
+  {
+    email: 'sara.hassan@eventflow.dev',
+    name: 'Sara Hassan',
+    role: 'ATTENDEE',
+    city: 'Cairo',
+    phoneNumber: '+201062345678',
+    bio: 'Design researcher exploring galleries, ceramics workshops, and chamber concerts in Zamalek.',
+  },
+  {
+    email: 'omar.khalil@eventflow.dev',
+    name: 'Omar Khalil',
+    role: 'ATTENDEE',
+    city: 'Alexandria',
+    phoneNumber: '+201123456789',
+    bio: 'Independent theatre lover and orchestral music enthusiast.',
+  },
+  {
+    email: 'layla.mansour@eventflow.dev',
+    name: 'Layla Mansour',
+    role: 'ATTENDEE',
+    city: 'Giza',
+    phoneNumber: '+201224567890',
+    notificationsEnabled: false,
+    bio: 'Street photographer and acoustic music fan based in Giza.',
   },
 ];
 
@@ -237,12 +348,24 @@ const SEED_VENUES: SeedVenue[] = [
     area: 'Haram',
     city: 'Giza',
   },
+  {
+    // Intentionally unreferenced by seeded events so ADMIN `DELETE /venues/:id` can be tested directly.
+    key: 'al-azhar-park-stage',
+    name: 'Al-Azhar Park Lakeside Stage',
+    capacity: 280,
+    street: 'Salah Salem Rd',
+    area: 'Al-Darb Al-Ahmar',
+    city: 'Cairo',
+  },
 ];
 
 function buildSeedEvents(): SeedEvent[] {
-  const weekendOffset = daysUntilNextEgyptWeekend();
+  const weekendOffset = daysUntilUpcomingEgyptWeekend('19:00');
 
   return [
+    // -------------------------------------------------------------------------
+    // Upcoming PUBLISHED events (14 total — exercises Explore pagination > 12)
+    // -------------------------------------------------------------------------
     {
       slug: 'cairo-jazz-nights',
       title: 'Cairo Jazz Nights',
@@ -260,7 +383,6 @@ function buildSeedEvents(): SeedEvent[] {
       vipPrice: 750,
       accessible: true,
       status: 'PUBLISHED',
-      bookedLabels: ['A4', 'A5', 'C6', 'E8', 'E9', 'F4'],
       description:
         'An unforgettable evening of live jazz in the heart of Cairo. Join a handpicked ensemble of musicians from Egypt and beyond as they bring timeless classics and contemporary sounds to the beautiful Cairo Opera House. Settle into your seat, let the city slow down, and get lost in the music.',
     },
@@ -281,7 +403,6 @@ function buildSeedEvents(): SeedEvent[] {
       vipPrice: 600,
       accessible: true,
       status: 'PUBLISHED',
-      bookedLabels: ['A1', 'A2', 'C3', 'C4', 'D8', 'F10'],
       description:
         'Feel the energy of match night. Bring your friends for an evening of football, community, and unforgettable moments under the stadium lights.',
     },
@@ -302,7 +423,6 @@ function buildSeedEvents(): SeedEvent[] {
       vipPrice: 400,
       accessible: true,
       status: 'PUBLISHED',
-      bookedLabels: ['A2', 'C3'],
       description:
         'Slow down, get your hands a little messy, and make something that is entirely yours. A beginner-friendly pottery workshop with a warm cup of coffee, all materials included, and plenty of guidance from local artists.',
     },
@@ -323,7 +443,6 @@ function buildSeedEvents(): SeedEvent[] {
       vipPrice: 900,
       accessible: true,
       status: 'PUBLISHED',
-      bookedLabels: ['A6', 'A7', 'B5', 'D4', 'D5'],
       description:
         'One stage, a city full of sound. Discover your next favorite artist at an intimate celebration of independent music, with live sets, good food, and even better company.',
     },
@@ -348,6 +467,26 @@ function buildSeedEvents(): SeedEvent[] {
         'A moving original production about the letters we write and the words we leave unsaid. An evening of storytelling, humor, and human connection performed by an exceptional local cast.',
     },
     {
+      slug: 'padel-masters-finals',
+      title: 'Cairo Padel Masters Finals',
+      categorySlug: 'sports',
+      venueKey: 'cairo-exhibition-center',
+      organizerEmail: 'sports@eventflow.dev',
+      coverImageUrl: '/images/sports.jpg',
+      daysFromToday: 10,
+      doorsTime: '17:00',
+      startTime: '18:00',
+      endTime: '21:30',
+      rows: 6,
+      columns: 10,
+      price: 350,
+      vipPrice: 700,
+      accessible: true,
+      status: 'PUBLISHED',
+      description:
+        'Watch Egypt’s top doubles pairs compete under the arena lights in the championship finals. Courtside VIP seating puts you right on the glass for every rally.',
+    },
+    {
       slug: 'cairo-art-fair',
       title: 'Cairo Art Fair',
       categorySlug: 'arts',
@@ -366,6 +505,26 @@ function buildSeedEvents(): SeedEvent[] {
       status: 'PUBLISHED',
       description:
         'Meet the artists shaping the city. Explore contemporary paintings, photography, and installations in a thoughtfully curated exhibition celebrating fresh perspectives from across Egypt.',
+    },
+    {
+      slug: 'arabic-calligraphy-and-tea',
+      title: 'Arabic Calligraphy & Mint Tea',
+      categorySlug: 'workshops',
+      venueKey: 'room-art-space',
+      organizerEmail: 'studio@eventflow.dev',
+      coverImageUrl: '/images/pottery.jpg',
+      daysFromToday: 13,
+      doorsTime: '15:30',
+      startTime: '16:00',
+      endTime: '18:30',
+      rows: 4,
+      columns: 6,
+      price: 240,
+      vipPrice: 360,
+      accessible: true,
+      status: 'PUBLISHED',
+      description:
+        'Learn foundational Diwani and Ruq’ah strokes with bamboo qalam pens and handmade ink over fresh mint tea. Take home your custom calligraphy starter kit and framed piece.',
     },
     {
       slug: 'acoustic-sundays',
@@ -406,6 +565,26 @@ function buildSeedEvents(): SeedEvent[] {
       status: 'PUBLISHED',
       description:
         'See familiar streets in a new light. A guided photography session exploring composition, natural light, and the everyday stories of Downtown Cairo. Any camera, including your phone, is welcome.',
+    },
+    {
+      slug: 'comedy-night-at-falaki',
+      title: 'Stand-Up Night at Falaki',
+      categorySlug: 'theatre',
+      venueKey: 'falaki-theatre',
+      organizerEmail: 'stage@eventflow.dev',
+      coverImageUrl: '/images/theatre.jpg',
+      daysFromToday: 19,
+      doorsTime: '20:00',
+      startTime: '20:30',
+      endTime: '22:45',
+      rows: 6,
+      columns: 10,
+      price: 260,
+      vipPrice: 420,
+      accessible: false,
+      status: 'PUBLISHED',
+      description:
+        'Five of Cairo’s sharpest stand-up voices share one microphone for a night of observational stories, quick crowd work, and non-stop laughter in Downtown.',
     },
     {
       slug: 'a-winters-tale',
@@ -467,6 +646,54 @@ function buildSeedEvents(): SeedEvent[] {
       description:
         'Golden-hour acoustics meet monumental architecture. Join an intimate open-atrium concert featuring brass, oud, and percussion ensembles at the Grand Egyptian Museum.',
     },
+
+    // -------------------------------------------------------------------------
+    // Past PUBLISHED events (2 total — populates `My tickets -> Past` with USED tickets)
+    // -------------------------------------------------------------------------
+    {
+      slug: 'zamalek-chamber-nights',
+      title: 'Zamalek Chamber Nights',
+      categorySlug: 'music',
+      venueKey: 'cairo-opera-house',
+      organizerEmail: 'organizer@eventflow.dev',
+      coverImageUrl: '/images/music.jpg',
+      daysFromToday: -14,
+      doorsTime: '19:00',
+      startTime: '19:30',
+      endTime: '21:30',
+      rows: 6,
+      columns: 10,
+      price: 380,
+      vipPrice: 650,
+      accessible: true,
+      status: 'PUBLISHED',
+      description:
+        'An intimate string quartet and nay recital celebrating classic Egyptian cinema scores and contemporary chamber works in the heart of Gezira.',
+    },
+    {
+      slug: 'downtown-film-and-photo-salon',
+      title: 'Downtown Film & Photo Salon',
+      categorySlug: 'arts',
+      venueKey: 'auc-tahrir-campus',
+      organizerEmail: 'arts@eventflow.dev',
+      coverImageUrl: '/images/art.jpg',
+      daysFromToday: -6,
+      doorsTime: '17:30',
+      startTime: '18:00',
+      endTime: '21:00',
+      rows: 5,
+      columns: 8,
+      price: 220,
+      vipPrice: 360,
+      accessible: true,
+      status: 'PUBLISHED',
+      description:
+        'Archival 35mm street photography projections paired with director Q&As and short documentary screenings in Historic Downtown Cairo.',
+    },
+
+    // -------------------------------------------------------------------------
+    // DRAFT & CANCELLED events (organizer dashboard lifecycle coverage)
+    // -------------------------------------------------------------------------
     {
       slug: 'rooftop-oud-sessions-draft',
       title: 'Rooftop Oud Sessions',
@@ -486,6 +713,26 @@ function buildSeedEvents(): SeedEvent[] {
       status: 'DRAFT',
       description:
         'An intimate Zamalek rooftop evening celebrating contemporary oud players and acoustic storytelling. Ready to publish whenever your team approves the final lineup.',
+    },
+    {
+      slug: 'wheel-throwing-intensive-draft',
+      title: 'Weekend Wheel-Throwing Intensive',
+      categorySlug: 'workshops',
+      venueKey: 'zamalek-arts-hub',
+      organizerEmail: 'studio@eventflow.dev',
+      coverImageUrl: '/images/pottery.jpg',
+      daysFromToday: 32,
+      doorsTime: '10:00',
+      startTime: '10:30',
+      endTime: '14:30',
+      rows: 4,
+      columns: 6,
+      price: 420,
+      vipPrice: 580,
+      accessible: true,
+      status: 'DRAFT',
+      description:
+        'A small-group potter’s wheel intensive focused on centering, trimming, and glazing stoneware bowls from start to finish.',
     },
     {
       slug: 'midnight-vinyl-club-draft',
@@ -527,6 +774,387 @@ function buildSeedEvents(): SeedEvent[] {
   ];
 }
 
+/**
+ * Ordered intentionally so historical non-occupying holds (`EXPIRED_*`, `CANCELLED_*`)
+ * run before active occupying bookings (`CONFIRMED*`, `PAST_CONFIRMED`, `ACTIVE_HOLD`),
+ * allowing realistic seat re-allocation (e.g., seat B5 on `nile-music-fest`).
+ */
+const SEED_BOOKING_SCENARIOS: SeedBookingScenario[] = [
+  // 1. Non-occupying historical holds & cancelled/refunded bookings
+  {
+    key: 'seed-hold-expired:nile-music-fest:mostafa',
+    eventSlug: 'nile-music-fest',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['B5', 'B6'],
+    kind: 'EXPIRED_HOLD',
+    createdHoursAgo: 30,
+  },
+  {
+    key: 'seed-hold-late-refund:padel-masters-finals:sara',
+    eventSlug: 'padel-masters-finals',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['B2', 'B3'],
+    kind: 'EXPIRED_LATE_PAYMENT_REFUNDED',
+    createdHoursAgo: 20,
+    refundReason: 'Hold was expired before payment succeeded',
+  },
+  {
+    key: 'seed-hold-cancelled:cairo-art-fair:mostafa',
+    eventSlug: 'cairo-art-fair',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['C2', 'C3'],
+    kind: 'CANCELLED_HOLD',
+    createdHoursAgo: 16,
+  },
+  {
+    key: 'seed-booking-cancelled:summer-garden-showcase:mostafa',
+    eventSlug: 'summer-garden-showcase-cancelled',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['A2', 'A3'],
+    kind: 'CANCELLED_EVENT_REFUNDED',
+    createdHoursAgo: 72,
+    refundReason: 'Event cancelled by organizer — full refund issued',
+  },
+
+  // 2. Past attended confirmed bookings (with checked-in USED QR tickets)
+  {
+    key: 'seed-booking-past:zamalek-chamber-nights:mostafa',
+    eventSlug: 'zamalek-chamber-nights',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['A3', 'A4'],
+    kind: 'PAST_CONFIRMED',
+    createdHoursAgo: 24 * 18,
+  },
+  {
+    key: 'seed-booking-past:zamalek-chamber-nights:sara',
+    eventSlug: 'zamalek-chamber-nights',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['C5', 'C6'],
+    kind: 'PAST_CONFIRMED',
+    createdHoursAgo: 24 * 17,
+  },
+  {
+    key: 'seed-booking-past:downtown-film-and-photo-salon:mostafa',
+    eventSlug: 'downtown-film-and-photo-salon',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['B2', 'C4'],
+    kind: 'PAST_CONFIRMED',
+    createdHoursAgo: 24 * 9,
+  },
+
+  // 3. Upcoming confirmed bookings across all 5 organizers & 4 attendees
+  {
+    key: 'seed-booking:cairo-jazz-nights:mostafa',
+    eventSlug: 'cairo-jazz-nights',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['A4', 'A5', 'C6'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 48,
+  },
+  {
+    key: 'seed-booking:cairo-jazz-nights:sara',
+    eventSlug: 'cairo-jazz-nights',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['E8', 'E9', 'F4'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 36,
+  },
+  {
+    key: 'seed-booking:cairo-derby-night:mostafa',
+    eventSlug: 'cairo-derby-night',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['A1', 'A2', 'C3', 'C4'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 40,
+  },
+  {
+    key: 'seed-booking:cairo-derby-night:layla',
+    eventSlug: 'cairo-derby-night',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['D8', 'D9', 'F10'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 26,
+  },
+  {
+    key: 'seed-booking:clay-and-coffee:sara',
+    eventSlug: 'clay-and-coffee',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['A2', 'A3'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 28,
+  },
+  {
+    key: 'seed-booking:clay-and-coffee:layla',
+    eventSlug: 'clay-and-coffee',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['C3', 'C4'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 18,
+  },
+  {
+    key: 'seed-booking:nile-music-fest:omar',
+    eventSlug: 'nile-music-fest',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['A6', 'A7', 'B5'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 24,
+  },
+  {
+    key: 'seed-booking:nile-music-fest:sara',
+    eventSlug: 'nile-music-fest',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['D4', 'D5'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 15,
+  },
+  {
+    key: 'seed-booking:the-cairo-letters:mostafa',
+    eventSlug: 'the-cairo-letters',
+    userEmail: 'attendee@eventflow.dev',
+    seatLabels: ['A5', 'A6'],
+    kind: 'CONFIRMED_AFTER_RETRY',
+    createdHoursAgo: 12,
+    failureReason: 'Your card was declined due to insufficient funds.',
+  },
+  {
+    key: 'seed-booking:the-cairo-letters:omar',
+    eventSlug: 'the-cairo-letters',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['C4', 'C5', 'C6'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 10,
+  },
+  {
+    key: 'seed-booking:padel-masters-finals:omar',
+    eventSlug: 'padel-masters-finals',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['A3', 'A4'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 14,
+  },
+  {
+    key: 'seed-booking:cairo-art-fair:sara',
+    eventSlug: 'cairo-art-fair',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['A4', 'A5', 'D6'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 11,
+  },
+  {
+    key: 'seed-booking:arabic-calligraphy-and-tea:layla',
+    eventSlug: 'arabic-calligraphy-and-tea',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['A1', 'C2'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 9,
+  },
+  {
+    key: 'seed-booking:acoustic-sundays:layla',
+    eventSlug: 'acoustic-sundays',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['B3', 'B4'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 8,
+  },
+  {
+    key: 'seed-booking:acoustic-sundays:sara',
+    eventSlug: 'acoustic-sundays',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['D2', 'D3'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 6,
+  },
+  {
+    key: 'seed-booking:through-a-cairo-lens:layla',
+    eventSlug: 'through-a-cairo-lens',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['B2', 'C5'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 7,
+  },
+  {
+    key: 'seed-booking:comedy-night-at-falaki:layla',
+    eventSlug: 'comedy-night-at-falaki',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['A7', 'A8'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 5,
+  },
+  {
+    key: 'seed-booking:comedy-night-at-falaki:omar',
+    eventSlug: 'comedy-night-at-falaki',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['D4', 'D5'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 4,
+  },
+  {
+    key: 'seed-booking:a-winters-tale:omar',
+    eventSlug: 'a-winters-tale',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['B4', 'B5'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 5,
+  },
+  {
+    key: 'seed-booking:alexandria-symphony-evening:sara',
+    eventSlug: 'alexandria-symphony-evening',
+    userEmail: 'sara.hassan@eventflow.dev',
+    seatLabels: ['A5', 'A6'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 19,
+  },
+  {
+    key: 'seed-booking:alexandria-symphony-evening:omar',
+    eventSlug: 'alexandria-symphony-evening',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['C7', 'C8', 'C9'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 3,
+  },
+  {
+    key: 'seed-booking:pyramids-sunset-jazz:omar',
+    eventSlug: 'pyramids-sunset-jazz',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['A4', 'A5'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 22,
+  },
+  {
+    key: 'seed-booking:pyramids-sunset-jazz:layla',
+    eventSlug: 'pyramids-sunset-jazz',
+    userEmail: 'layla.mansour@eventflow.dev',
+    seatLabels: ['E5', 'E6'],
+    kind: 'CONFIRMED',
+    createdHoursAgo: 2,
+  },
+
+  // 4. Live PENDING hold (refreshed to 30m TTL on each seed run; auto-released by 60s sweeper)
+  {
+    key: 'seed-hold-active:cairo-jazz-nights:omar',
+    eventSlug: 'cairo-jazz-nights',
+    userEmail: 'omar.khalil@eventflow.dev',
+    seatLabels: ['B8', 'B9'],
+    kind: 'ACTIVE_HOLD',
+    createdHoursAgo: 0,
+  },
+];
+
+type SeededEventInfo = {
+  id: string;
+  slug: string;
+  startsAt: Date;
+};
+
+async function upsertHoldIdempotencyRecord(
+  tx: Prisma.TransactionClient,
+  params: {
+    userId: string;
+    key: string;
+    eventId: string;
+    seatIds: string[];
+    responseBody: Prisma.InputJsonValue;
+    createdAt: Date;
+    expiresAt: Date;
+  },
+): Promise<void> {
+  const endpoint = 'POST /holds';
+  const requestHash = hashPayload({
+    eventId: params.eventId,
+    seatIds: params.seatIds,
+  });
+
+  await tx.idempotencyRecord.upsert({
+    where: {
+      userId_key_endpoint: {
+        userId: params.userId,
+        key: params.key,
+        endpoint,
+      },
+    },
+    update: {
+      requestHash,
+      status: 'COMPLETED',
+      statusCode: 201,
+      responseBody: params.responseBody,
+      lockedUntil: null,
+      expiresAt: params.expiresAt,
+    },
+    create: {
+      userId: params.userId,
+      key: params.key,
+      endpoint,
+      requestHash,
+      status: 'COMPLETED',
+      statusCode: 201,
+      responseBody: params.responseBody,
+      lockedUntil: null,
+      expiresAt: params.expiresAt,
+      createdAt: params.createdAt,
+    },
+  });
+}
+
+async function upsertPaymentIntentIdempotencyRecord(
+  tx: Prisma.TransactionClient,
+  params: {
+    userId: string;
+    key: string;
+    bookingId: string;
+    attendeeName: string;
+    attendeeEmail: string;
+    paymentId: string;
+    paymentIntentId: string;
+    amount: number;
+    createdAt: Date;
+    expiresAt: Date;
+  },
+): Promise<void> {
+  const endpoint = `POST /bookings/${params.bookingId}/payment-intent`;
+  const requestHash = hashPayload({
+    bookingId: params.bookingId,
+    attendeeName: params.attendeeName,
+    attendeeEmail: params.attendeeEmail,
+  });
+  const responseBody = {
+    paymentId: params.paymentId,
+    paymentIntentId: params.paymentIntentId,
+    clientSecret: `${params.paymentIntentId}_secret_seed`,
+    amount: params.amount,
+    currency: 'EGP',
+  };
+
+  await tx.idempotencyRecord.upsert({
+    where: {
+      userId_key_endpoint: {
+        userId: params.userId,
+        key: params.key,
+        endpoint,
+      },
+    },
+    update: {
+      requestHash,
+      status: 'COMPLETED',
+      statusCode: 200,
+      responseBody,
+      lockedUntil: null,
+      expiresAt: params.expiresAt,
+    },
+    create: {
+      userId: params.userId,
+      key: params.key,
+      endpoint,
+      requestHash,
+      status: 'COMPLETED',
+      statusCode: 200,
+      responseBody,
+      lockedUntil: null,
+      expiresAt: params.expiresAt,
+      createdAt: params.createdAt,
+    },
+  });
+}
+
 async function main() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -539,7 +1167,7 @@ async function main() {
   try {
     const passwordHash = await hash(DEMO_PASSWORD, BCRYPT_ROUNDS);
 
-    // 1. Seed users (idempotent upsert by email)
+    // 1. Seed users (idempotent upsert by email, keeping demo password & profile fields synced)
     const usersByEmail = new Map<
       string,
       { id: string; name: string; email: string }
@@ -549,9 +1177,12 @@ async function main() {
         where: { email: user.email },
         update: {
           name: user.name,
+          passwordHash,
           role: user.role,
           city: user.city,
+          phoneNumber: user.phoneNumber,
           bio: user.bio ?? null,
+          notificationsEnabled: user.notificationsEnabled ?? true,
         },
         create: {
           email: user.email,
@@ -559,7 +1190,9 @@ async function main() {
           passwordHash,
           role: user.role,
           city: user.city,
+          phoneNumber: user.phoneNumber,
           bio: user.bio ?? null,
+          notificationsEnabled: user.notificationsEnabled ?? true,
         },
         select: { id: true, name: true, email: true },
       });
@@ -612,22 +1245,16 @@ async function main() {
       venuesByKey.set(venue.key, record.id);
     }
 
-    // 4. Seed events, ticket classes, seat grids, and confirmed sample bookings
-    const seedAttendee = usersByEmail.get('attendee@eventflow.dev');
-    if (!seedAttendee) {
-      throw new Error('Missing seeded attendee: attendee@eventflow.dev');
-    }
-
+    // 4. Seed events, tiered ticket classes (with matching tier limits), and seat grids
     const seedEvents = buildSeedEvents();
+    const eventsBySlug = new Map<string, SeededEventInfo>();
     let totalSeatsEnsured = 0;
-    let totalBookingsEnsured = 0;
 
     for (const item of seedEvents) {
       const organizer = usersByEmail.get(item.organizerEmail);
       if (!organizer) {
         throw new Error(`Missing seeded organizer: ${item.organizerEmail}`);
       }
-      const organizerId = organizer.id;
 
       const categoryId = categoriesBySlug.get(item.categorySlug) ?? null;
       const venueId = item.venueKey
@@ -656,7 +1283,7 @@ async function main() {
           minPrice: item.price,
           accessible: item.accessible,
           status: item.status,
-          organizerId,
+          organizerId: organizer.id,
           categoryId,
           venueId,
         },
@@ -673,38 +1300,60 @@ async function main() {
           minPrice: item.price,
           accessible: item.accessible,
           status: item.status,
-          organizerId,
+          organizerId: organizer.id,
           categoryId,
           venueId,
         },
-        select: { id: true },
+        select: { id: true, slug: true, startsAt: true },
       });
+      eventsBySlug.set(event.slug, event);
+
+      const vipSeatLimit = Math.min(2, item.rows) * item.columns;
+      const standardSeatLimit = Math.max(0, item.rows - 2) * item.columns;
 
       const standardClass = await prisma.ticketClass.upsert({
         where: { eventId_name: { eventId: event.id, name: 'Standard' } },
-        update: { price: item.price },
-        create: { name: 'Standard', price: item.price, eventId: event.id },
+        update: { price: item.price, limit: standardSeatLimit },
+        create: {
+          name: 'Standard',
+          price: item.price,
+          limit: standardSeatLimit,
+          eventId: event.id,
+        },
         select: { id: true },
       });
 
       const vipClass = await prisma.ticketClass.upsert({
         where: { eventId_name: { eventId: event.id, name: 'VIP' } },
-        update: { price: item.vipPrice },
-        create: { name: 'VIP', price: item.vipPrice, eventId: event.id },
+        update: { price: item.vipPrice, limit: vipSeatLimit },
+        create: {
+          name: 'VIP',
+          price: item.vipPrice,
+          limit: vipSeatLimit,
+          eventId: event.id,
+        },
         select: { id: true },
       });
 
       const seats: Prisma.SeatCreateManyInput[] = [];
+      const vipRows: string[] = [];
+      const standardRows: string[] = [];
+
       for (let rowIndex = 0; rowIndex < item.rows; rowIndex++) {
         const row = String.fromCharCode(65 + rowIndex);
-        const ticketClassId = rowIndex < 2 ? vipClass.id : standardClass.id;
+        const isVipRow = rowIndex < 2;
+        if (isVipRow) {
+          vipRows.push(row);
+        } else {
+          standardRows.push(row);
+        }
 
         for (let number = 1; number <= item.columns; number++) {
           seats.push({
             eventId: event.id,
             row,
             number,
-            ticketClassId,
+            ticketClassId: isVipRow ? vipClass.id : standardClass.id,
             status: 'AVAILABLE',
           });
         }
@@ -715,160 +1364,665 @@ async function main() {
         skipDuplicates: true,
       });
 
-      totalSeatsEnsured += seats.length;
+      // Keep seat -> ticketClass links consistent across re-seeds
+      if (vipRows.length > 0) {
+        await prisma.seat.updateMany({
+          where: { eventId: event.id, row: { in: vipRows } },
+          data: { ticketClassId: vipClass.id },
+        });
+      }
+      if (standardRows.length > 0) {
+        await prisma.seat.updateMany({
+          where: { eventId: event.id, row: { in: standardRows } },
+          data: { ticketClassId: standardClass.id },
+        });
+      }
 
-      if (item.bookedLabels && item.bookedLabels.length > 0) {
-        const idempotencyKey = `seed-booking:${item.slug}`;
-        const existingBooking = await prisma.booking.findUnique({
+      totalSeatsEnsured += seats.length;
+    }
+
+    // 5. Reconcile legacy Phase-4 `seed-*` rows & refreshable active demo holds
+    const expectedPersistentPairs = new Set<string>();
+    for (const scenario of SEED_BOOKING_SCENARIOS) {
+      if (scenario.kind === 'ACTIVE_HOLD') continue; // Refreshed on each seed run for a live 30m TTL
+      const user = usersByEmail.get(scenario.userEmail);
+      if (user) {
+        expectedPersistentPairs.add(`${user.id}:${scenario.key}`);
+      }
+    }
+
+    const existingSeedBookings = await prisma.booking.findMany({
+      where: {
+        OR: [
+          { idempotencyKey: { startsWith: 'seed-' } },
+          { payments: { some: { provider: 'seed' } } },
+        ],
+      },
+      select: {
+        id: true,
+        userId: true,
+        idempotencyKey: true,
+        payments: { select: { provider: true } },
+      },
+    });
+
+    const staleSeedBookings = existingSeedBookings.filter(
+      (b) =>
+        !expectedPersistentPairs.has(`${b.userId}:${b.idempotencyKey}`) ||
+        b.payments.some((p) => p.provider === 'seed'),
+    );
+    const staleSeedBookingIds = staleSeedBookings.map((b) => b.id);
+    const staleIdempotencyTargets = staleSeedBookings.flatMap((b) => [
+      { userId: b.userId, key: b.idempotencyKey },
+      { userId: b.userId, key: `${b.idempotencyKey}:pi` },
+    ]);
+
+    if (staleSeedBookingIds.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        // Release owned seats first to satisfy `Seat_status_booking_check`
+        await tx.seat.updateMany({
+          where: { currentBookingId: { in: staleSeedBookingIds } },
+          data: { status: 'AVAILABLE', currentBookingId: null },
+        });
+        await tx.refund.deleteMany({
+          where: { payment: { bookingId: { in: staleSeedBookingIds } } },
+        });
+        await tx.payment.deleteMany({
+          where: { bookingId: { in: staleSeedBookingIds } },
+        });
+        await tx.ticket.deleteMany({
+          where: { bookingSeat: { bookingId: { in: staleSeedBookingIds } } },
+        });
+        await tx.bookingSeat.deleteMany({
+          where: { bookingId: { in: staleSeedBookingIds } },
+        });
+        await tx.bookingEvent.deleteMany({
+          where: { bookingId: { in: staleSeedBookingIds } },
+        });
+        await tx.booking.deleteMany({
           where: {
-            userId_idempotencyKey: {
-              userId: seedAttendee.id,
-              idempotencyKey,
+            id:
+              staleSeedBookingIds.length === 1
+                ? staleSeedBookingIds[0]
+                : { in: staleSeedBookingIds },
+          },
+        });
+        if (staleIdempotencyTargets.length > 0) {
+          await tx.idempotencyRecord.deleteMany({
+            where: { OR: staleIdempotencyTargets },
+          });
+        }
+      });
+    }
+
+    // Keep persistent seeded idempotency records within an active 24h TTL window
+    await prisma.idempotencyRecord.updateMany({
+      where: { key: { startsWith: 'seed-' } },
+      data: { expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS) },
+    });
+
+    // 6. Seed bookings, holds, payments, retries, refunds, QR tickets, audit events & idempotency records
+    let confirmedBookingsCount = 0;
+    let pastBookingsCount = 0;
+    let activeHoldsCount = 0;
+    let expiredOrCancelledCount = 0;
+    let refundsCount = 0;
+
+    for (const scenario of SEED_BOOKING_SCENARIOS) {
+      const user = usersByEmail.get(scenario.userEmail);
+      if (!user) {
+        throw new Error(`Missing seeded user: ${scenario.userEmail}`);
+      }
+      const event = eventsBySlug.get(scenario.eventSlug);
+      if (!event) {
+        throw new Error(`Missing seeded event: ${scenario.eventSlug}`);
+      }
+
+      const attendeeName = scenario.attendeeNameOverride ?? user.name;
+      const attendeeEmail = scenario.attendeeEmailOverride ?? user.email;
+
+      const existingBooking = await prisma.booking.findUnique({
+        where: {
+          userId_idempotencyKey: {
+            userId: user.id,
+            idempotencyKey: scenario.key,
+          },
+        },
+        select: {
+          id: true,
+          status: true,
+          payments: { select: { id: true, status: true } },
+          bookingSeats: { select: { id: true } },
+        },
+      });
+
+      if (existingBooking) {
+        // Keep past checked-in ticket timestamps aligned with relative event dates on re-seed
+        if (scenario.kind === 'PAST_CONFIRMED') {
+          const checkedInAt = new Date(
+            event.startsAt.getTime() - 20 * 60 * 1000,
+          );
+          await prisma.ticket.updateMany({
+            where: {
+              bookingSeatId: {
+                in: existingBooking.bookingSeats.map((bs) => bs.id),
+              },
             },
+            data: { status: 'USED', checkedInAt },
+          });
+          pastBookingsCount += 1;
+          confirmedBookingsCount += 1;
+        } else if (
+          scenario.kind === 'CONFIRMED' ||
+          scenario.kind === 'CONFIRMED_AFTER_RETRY'
+        ) {
+          confirmedBookingsCount += 1;
+        } else if (scenario.kind === 'ACTIVE_HOLD') {
+          activeHoldsCount += 1;
+        } else {
+          expiredOrCancelledCount += 1;
+          if (
+            scenario.kind === 'EXPIRED_LATE_PAYMENT_REFUNDED' ||
+            scenario.kind === 'CANCELLED_EVENT_REFUNDED'
+          ) {
+            refundsCount += 1;
+          }
+        }
+        continue;
+      }
+
+      const parsedLabels = scenario.seatLabels.map(parseSeatLabel);
+      const occupiesSeats =
+        scenario.kind === 'CONFIRMED' ||
+        scenario.kind === 'CONFIRMED_AFTER_RETRY' ||
+        scenario.kind === 'PAST_CONFIRMED' ||
+        scenario.kind === 'ACTIVE_HOLD';
+
+      const outcome = await prisma.$transaction(async (tx) => {
+        const targetSeats = await tx.seat.findMany({
+          where: {
+            eventId: event.id,
+            ...(occupiesSeats && {
+              status: 'AVAILABLE',
+              currentBookingId: null,
+            }),
+            OR: parsedLabels.map(({ row, number }) => ({ row, number })),
+          },
+          include: {
+            ticketClass: { select: { id: true, name: true, price: true } },
+          },
+          orderBy: { id: 'asc' },
+        });
+
+        if (targetSeats.length !== parsedLabels.length) {
+          return false;
+        }
+
+        const sortedSeatIds = targetSeats.map((seat) => seat.id);
+        const subtotalPiasters = targetSeats.reduce(
+          (sum, seat) => sum + Math.round(Number(seat.ticketClass.price) * 100),
+          0,
+        );
+        const serviceFeePiasters = Math.round(
+          (subtotalPiasters * SERVICE_FEE_BPS) / 10_000,
+        );
+        const totalPiasters = subtotalPiasters + serviceFeePiasters;
+
+        const subtotal = piastersToDecimal(subtotalPiasters);
+        const serviceFee = piastersToDecimal(serviceFeePiasters);
+        const totalPrice = piastersToDecimal(totalPiasters);
+        const totalPriceNumber = totalPiasters / 100;
+
+        const now = new Date();
+        const createdAt = new Date(
+          now.getTime() - scenario.createdHoursAgo * 60 * 60 * 1000,
+        );
+        const holdExpiresAt =
+          scenario.kind === 'ACTIVE_HOLD'
+            ? new Date(now.getTime() + DEMO_ACTIVE_HOLD_TTL_MS)
+            : new Date(createdAt.getTime() + HOLD_TTL_MS);
+
+        const bookingStatus =
+          scenario.kind === 'ACTIVE_HOLD'
+            ? 'PENDING'
+            : scenario.kind === 'EXPIRED_HOLD' ||
+                scenario.kind === 'EXPIRED_LATE_PAYMENT_REFUNDED'
+              ? 'EXPIRED'
+              : scenario.kind === 'CANCELLED_HOLD' ||
+                  scenario.kind === 'CANCELLED_EVENT_REFUNDED'
+                ? 'CANCELLED'
+                : 'CONFIRMED';
+
+        const booking = await tx.booking.create({
+          data: {
+            userId: user.id,
+            eventId: event.id,
+            status: bookingStatus,
+            subtotal,
+            serviceFee,
+            totalPrice,
+            currency: 'EGP',
+            expiresAt: holdExpiresAt,
+            idempotencyKey: scenario.key,
+            attendeeName,
+            attendeeEmail,
+            createdAt,
           },
           select: { id: true },
         });
 
-        if (existingBooking) {
-          totalBookingsEnsured += 1;
-        } else {
-          const parsedLabels = item.bookedLabels.map(parseSeatLabel);
-          const created = await prisma.$transaction(async (tx) => {
-            const targetSeats = await tx.seat.findMany({
-              where: {
-                eventId: event.id,
-                status: 'AVAILABLE',
-                currentBookingId: null,
-                OR: parsedLabels.map(({ row, number }) => ({ row, number })),
-              },
-              include: {
-                ticketClass: { select: { price: true } },
-              },
-              orderBy: { id: 'asc' },
-            });
+        const bookingSeats = await tx.bookingSeat.createManyAndReturn({
+          data: targetSeats.map((seat) => ({
+            bookingId: booking.id,
+            seatId: seat.id,
+            unitPrice: seat.ticketClass.price,
+            createdAt,
+          })),
+          select: { id: true, seatId: true },
+        });
 
-            if (targetSeats.length === 0) {
-              return false;
-            }
+        const seatById = new Map(targetSeats.map((seat) => [seat.id, seat]));
 
-            const subtotalPiasters = targetSeats.reduce(
-              (sum, seat) =>
-                sum + Math.round(Number(seat.ticketClass.price) * 100),
-              0,
+        // Update live Seat ownership & status only for active holds and confirmed bookings
+        if (occupiesSeats) {
+          const targetSeatStatus =
+            scenario.kind === 'ACTIVE_HOLD' ? 'HELD' : 'BOOKED';
+          const updated = await tx.seat.updateMany({
+            where: {
+              id: { in: sortedSeatIds },
+              status: 'AVAILABLE',
+              currentBookingId: null,
+            },
+            data: {
+              status: targetSeatStatus,
+              currentBookingId: booking.id,
+            },
+          });
+
+          if (updated.count !== sortedSeatIds.length) {
+            throw new Error(
+              `Concurrent seat conflict while seeding scenario ${scenario.key}`,
             );
-            const serviceFeePiasters = Math.round(
-              (subtotalPiasters * SERVICE_FEE_BPS) / 10_000,
+          }
+        }
+
+        // Persist matching `POST /holds` IdempotencyRecord (24h window from now so active demos stay fresh)
+        const holdResponseSnapshot = {
+          id: booking.id,
+          eventId: event.id,
+          status: 'PENDING',
+          expiresAt: holdExpiresAt.toISOString(),
+          subtotal: subtotalPiasters / 100,
+          serviceFee: serviceFeePiasters / 100,
+          totalPrice: totalPriceNumber,
+          currency: 'EGP',
+          attendeeName,
+          attendeeEmail,
+          seats: [...targetSeats]
+            .sort((a, b) => a.row.localeCompare(b.row) || a.number - b.number)
+            .map((seat) => ({
+              id: seat.id,
+              row: seat.row,
+              number: seat.number,
+              label: `${seat.row}${seat.number}`,
+              ticketClassId: seat.ticketClassId,
+              tier: seat.ticketClass.name,
+              price: Number(seat.ticketClass.price),
+              status: 'HELD',
+            })),
+        };
+
+        await upsertHoldIdempotencyRecord(tx, {
+          userId: user.id,
+          key: scenario.key,
+          eventId: event.id,
+          seatIds: sortedSeatIds,
+          responseBody: holdResponseSnapshot,
+          createdAt,
+          expiresAt: new Date(now.getTime() + IDEMPOTENCY_TTL_MS),
+        });
+
+        const auditEvents: {
+          bookingId: string;
+          action: BookingEventAction;
+          metadata: Prisma.InputJsonValue;
+          createdAt: Date;
+        }[] = [
+          {
+            bookingId: booking.id,
+            action: 'CREATED',
+            metadata: {
+              seatIds: sortedSeatIds,
+              expiresAt: holdExpiresAt.toISOString(),
+            },
+            createdAt,
+          },
+        ];
+
+        // Branch by lifecycle scenario to wire Payments, Refunds, Tickets & BookingEvents
+        if (
+          scenario.kind === 'CONFIRMED' ||
+          scenario.kind === 'CONFIRMED_AFTER_RETRY' ||
+          scenario.kind === 'PAST_CONFIRMED'
+        ) {
+          if (scenario.kind === 'CONFIRMED_AFTER_RETRY') {
+            const failedAt = new Date(createdAt.getTime() + 2 * 60 * 1000);
+            const failedIntentId = buildStripeIntentId(
+              `${scenario.key}:attempt-1`,
             );
-            const totalPiasters = subtotalPiasters + serviceFeePiasters;
-
-            const subtotal = piastersToDecimal(subtotalPiasters);
-            const serviceFee = piastersToDecimal(serviceFeePiasters);
-            const totalPrice = piastersToDecimal(totalPiasters);
-            const now = new Date();
-
-            const booking = await tx.booking.create({
-              data: {
-                userId: seedAttendee.id,
-                eventId: event.id,
-                status: 'CONFIRMED',
-                subtotal,
-                serviceFee,
-                totalPrice,
-                currency: 'EGP',
-                expiresAt: now,
-                idempotencyKey,
-                attendeeName: seedAttendee.name,
-                attendeeEmail: seedAttendee.email,
-              },
-              select: { id: true },
-            });
-
-            const bookingSeats = await tx.bookingSeat.createManyAndReturn({
-              data: targetSeats.map((seat) => ({
-                bookingId: booking.id,
-                seatId: seat.id,
-                unitPrice: seat.ticketClass.price,
-              })),
-              select: { id: true, seatId: true },
-            });
-
-            const seatById = new Map(
-              targetSeats.map((seat) => [seat.id, seat]),
-            );
-
-            await tx.ticket.createMany({
-              data: bookingSeats.map((bs) => {
-                const seat = seatById.get(bs.seatId)!;
-                return {
-                  bookingSeatId: bs.id,
-                  qrCode: `EF-SEED-${item.slug.toUpperCase()}-${seat.row}${seat.number}`,
-                  status: 'VALID',
-                };
-              }),
-            });
-
-            await tx.payment.create({
+            const failedPayment = await tx.payment.create({
               data: {
                 bookingId: booking.id,
                 amount: totalPrice,
                 currency: 'EGP',
-                status: 'SUCCESS',
-                provider: 'seed',
-                transactionId: `seed-tx:${item.slug}`,
+                status: 'FAILED',
+                provider: 'stripe',
+                transactionId: failedIntentId,
+                createdAt: failedAt,
               },
+              select: { id: true },
             });
 
-            await tx.bookingEvent.createMany({
-              data: [
-                {
-                  bookingId: booking.id,
-                  action: 'CREATED',
-                  metadata: { source: 'seed', seatCount: targetSeats.length },
-                },
-                {
-                  bookingId: booking.id,
-                  action: 'CONFIRMED',
-                  metadata: { source: 'seed', provider: 'seed' },
-                },
-              ],
-            });
-
-            await tx.seat.updateMany({
-              where: {
-                id: { in: targetSeats.map((seat) => seat.id) },
-                status: 'AVAILABLE',
-                currentBookingId: null,
+            auditEvents.push({
+              bookingId: booking.id,
+              action: 'PAYMENT_FAILED',
+              metadata: {
+                paymentId: failedPayment.id,
+                transactionId: failedIntentId,
+                ...(scenario.failureReason
+                  ? { reason: scenario.failureReason }
+                  : {}),
               },
-              data: {
-                status: 'BOOKED',
-                currentBookingId: booking.id,
-              },
+              createdAt: failedAt,
             });
+          }
 
-            return true;
+          const confirmedAt = new Date(createdAt.getTime() + 4 * 60 * 1000);
+          const successIntentId = buildStripeIntentId(
+            `${scenario.key}:success`,
+          );
+          const payment = await tx.payment.create({
+            data: {
+              bookingId: booking.id,
+              amount: totalPrice,
+              currency: 'EGP',
+              status: 'SUCCESS',
+              provider: 'stripe',
+              transactionId: successIntentId,
+              createdAt: confirmedAt,
+            },
+            select: { id: true },
           });
 
-          if (created) {
-            totalBookingsEnsured += 1;
+          const isPast = scenario.kind === 'PAST_CONFIRMED';
+          const checkedInAt = isPast
+            ? new Date(event.startsAt.getTime() - 20 * 60 * 1000)
+            : null;
+
+          await tx.ticket.createMany({
+            data: bookingSeats.map((bs) => {
+              const seat = seatById.get(bs.seatId)!;
+              return {
+                bookingSeatId: bs.id,
+                qrCode: buildSeedQrCode(
+                  scenario.key,
+                  `${seat.row}${seat.number}`,
+                ),
+                status: isPast ? 'USED' : 'VALID',
+                checkedInAt,
+                createdAt: confirmedAt,
+              };
+            }),
+          });
+
+          auditEvents.push({
+            bookingId: booking.id,
+            action: 'CONFIRMED',
+            metadata: {
+              paymentId: payment.id,
+              transactionId: successIntentId,
+              seatIds: sortedSeatIds,
+            },
+            createdAt: confirmedAt,
+          });
+
+          await upsertPaymentIntentIdempotencyRecord(tx, {
+            userId: user.id,
+            key: `${scenario.key}:pi`,
+            bookingId: booking.id,
+            attendeeName,
+            attendeeEmail,
+            paymentId: payment.id,
+            paymentIntentId: successIntentId,
+            amount: totalPriceNumber,
+            createdAt: confirmedAt,
+            expiresAt: new Date(now.getTime() + IDEMPOTENCY_TTL_MS),
+          });
+        } else if (scenario.kind === 'EXPIRED_HOLD') {
+          auditEvents.push({
+            bookingId: booking.id,
+            action: 'EXPIRED',
+            metadata: {
+              seatIds: sortedSeatIds,
+              expiredAt: holdExpiresAt.toISOString(),
+            },
+            createdAt: holdExpiresAt,
+          });
+        } else if (scenario.kind === 'EXPIRED_LATE_PAYMENT_REFUNDED') {
+          const refundedAt = new Date(holdExpiresAt.getTime() + 45 * 1000);
+          const lateIntentId = buildStripeIntentId(`${scenario.key}:late`);
+          const providerRefundId = buildStripeRefundId(`${scenario.key}:late`);
+          const reason =
+            scenario.refundReason ??
+            'Hold was expired before payment succeeded';
+
+          const payment = await tx.payment.create({
+            data: {
+              bookingId: booking.id,
+              amount: totalPrice,
+              currency: 'EGP',
+              status: 'REFUNDED',
+              provider: 'stripe',
+              transactionId: lateIntentId,
+              createdAt: new Date(holdExpiresAt.getTime() - 30 * 1000),
+            },
+            select: { id: true },
+          });
+
+          await tx.refund.create({
+            data: {
+              paymentId: payment.id,
+              amount: totalPrice,
+              reason,
+              status: 'COMPLETED',
+              providerRefundId,
+              createdAt: refundedAt,
+            },
+          });
+
+          auditEvents.push(
+            {
+              bookingId: booking.id,
+              action: 'EXPIRED',
+              metadata: {
+                seatIds: sortedSeatIds,
+                expiredAt: holdExpiresAt.toISOString(),
+              },
+              createdAt: holdExpiresAt,
+            },
+            {
+              bookingId: booking.id,
+              action: 'REFUNDED',
+              metadata: {
+                paymentId: payment.id,
+                transactionId: lateIntentId,
+                providerRefundId,
+                reason,
+              },
+              createdAt: refundedAt,
+            },
+          );
+        } else if (scenario.kind === 'CANCELLED_HOLD') {
+          const releasedAt = new Date(createdAt.getTime() + 3 * 60 * 1000);
+          auditEvents.push({
+            bookingId: booking.id,
+            action: 'CANCELLED',
+            metadata: {
+              seatIds: sortedSeatIds,
+              releasedAt: releasedAt.toISOString(),
+            },
+            createdAt: releasedAt,
+          });
+        } else if (scenario.kind === 'CANCELLED_EVENT_REFUNDED') {
+          const confirmedAt = new Date(createdAt.getTime() + 3 * 60 * 1000);
+          const cancelledAt = new Date(
+            createdAt.getTime() + 24 * 60 * 60 * 1000,
+          );
+          const refundedAt = new Date(cancelledAt.getTime() + 60 * 1000);
+          const intentId = buildStripeIntentId(`${scenario.key}:paid`);
+          const providerRefundId = buildStripeRefundId(
+            `${scenario.key}:event-cancel`,
+          );
+          const reason =
+            scenario.refundReason ?? 'Event cancelled by organizer';
+
+          const payment = await tx.payment.create({
+            data: {
+              bookingId: booking.id,
+              amount: totalPrice,
+              currency: 'EGP',
+              status: 'REFUNDED',
+              provider: 'stripe',
+              transactionId: intentId,
+              createdAt: confirmedAt,
+            },
+            select: { id: true },
+          });
+
+          await tx.ticket.createMany({
+            data: bookingSeats.map((bs) => {
+              const seat = seatById.get(bs.seatId)!;
+              return {
+                bookingSeatId: bs.id,
+                qrCode: buildSeedQrCode(
+                  scenario.key,
+                  `${seat.row}${seat.number}`,
+                ),
+                status: 'CANCELLED',
+                checkedInAt: null,
+                createdAt: confirmedAt,
+              };
+            }),
+          });
+
+          await tx.refund.create({
+            data: {
+              paymentId: payment.id,
+              amount: totalPrice,
+              reason,
+              status: 'COMPLETED',
+              providerRefundId,
+              createdAt: refundedAt,
+            },
+          });
+
+          auditEvents.push(
+            {
+              bookingId: booking.id,
+              action: 'CONFIRMED',
+              metadata: {
+                paymentId: payment.id,
+                transactionId: intentId,
+                seatIds: sortedSeatIds,
+              },
+              createdAt: confirmedAt,
+            },
+            {
+              bookingId: booking.id,
+              action: 'CANCELLED',
+              metadata: {
+                seatIds: sortedSeatIds,
+                reason,
+                cancelledAt: cancelledAt.toISOString(),
+              },
+              createdAt: cancelledAt,
+            },
+            {
+              bookingId: booking.id,
+              action: 'REFUNDED',
+              metadata: {
+                paymentId: payment.id,
+                transactionId: intentId,
+                providerRefundId,
+                reason,
+              },
+              createdAt: refundedAt,
+            },
+          );
+        }
+
+        await tx.bookingEvent.createMany({ data: auditEvents });
+        return true;
+      });
+
+      if (outcome) {
+        if (scenario.kind === 'PAST_CONFIRMED') {
+          pastBookingsCount += 1;
+          confirmedBookingsCount += 1;
+        } else if (
+          scenario.kind === 'CONFIRMED' ||
+          scenario.kind === 'CONFIRMED_AFTER_RETRY'
+        ) {
+          confirmedBookingsCount += 1;
+        } else if (scenario.kind === 'ACTIVE_HOLD') {
+          activeHoldsCount += 1;
+        } else {
+          expiredOrCancelledCount += 1;
+          if (
+            scenario.kind === 'EXPIRED_LATE_PAYMENT_REFUNDED' ||
+            scenario.kind === 'CANCELLED_EVENT_REFUNDED'
+          ) {
+            refundsCount += 1;
           }
         }
       }
     }
 
+    const upcomingPublishedCount = seedEvents.filter(
+      (e) => e.status === 'PUBLISHED' && e.daysFromToday >= 0,
+    ).length;
+    const pastPublishedCount = seedEvents.filter(
+      (e) => e.status === 'PUBLISHED' && e.daysFromToday < 0,
+    ).length;
+    const draftCount = seedEvents.filter((e) => e.status === 'DRAFT').length;
+    const cancelledCount = seedEvents.filter(
+      (e) => e.status === 'CANCELLED',
+    ).length;
+
     console.log('Seed completed successfully:');
-    console.log(`- Users: ${SEED_USERS.length}`);
-    console.log(`- Categories: ${SEED_CATEGORIES.length}`);
-    console.log(`- Venues: ${SEED_VENUES.length}`);
     console.log(
-      `- Events: ${seedEvents.length} (${seedEvents.filter((e) => e.status === 'PUBLISHED').length} published, ${seedEvents.filter((e) => e.status === 'DRAFT').length} drafts, ${seedEvents.filter((e) => e.status === 'CANCELLED').length} cancelled)`,
+      `- Users: ${SEED_USERS.length} (1 admin, 5 organizers, 4 attendees)`,
+    );
+    console.log(`- Categories: ${SEED_CATEGORIES.length}`);
+    console.log(
+      `- Venues: ${SEED_VENUES.length} (10 active + 1 unused for admin delete tests)`,
+    );
+    console.log(
+      `- Events: ${seedEvents.length} (${upcomingPublishedCount} upcoming published, ${pastPublishedCount} past published, ${draftCount} drafts, ${cancelledCount} cancelled)`,
     );
     console.log(`- Seats ensured: ${totalSeatsEnsured}`);
-    console.log(`- Confirmed sample bookings ensured: ${totalBookingsEnsured}`);
+    console.log(
+      `- Bookings & holds ensured: ${confirmedBookingsCount} confirmed (${pastBookingsCount} past checked-in), ${activeHoldsCount} active hold, ${expiredOrCancelledCount} expired/cancelled (${refundsCount} refunded)`,
+    );
     console.log('');
     console.log('Demo accounts (password for all: Password123!):');
-    console.log('  ORGANIZER: organizer@eventflow.dev (Nile Live)');
-    console.log('  ATTENDEE:  attendee@eventflow.dev (Mostafa Mahmoud)');
     console.log('  ADMIN:     admin@eventflow.dev (EventFlow Admin)');
+    console.log(
+      '  ORGANIZER: organizer@eventflow.dev (Nile Live — plus sports@, studio@, stage@, arts@eventflow.dev)',
+    );
+    console.log(
+      '  ATTENDEE:  attendee@eventflow.dev (Mostafa Mahmoud — plus sara.hassan@, omar.khalil@, layla.mansour@eventflow.dev)',
+    );
   } finally {
     await prisma.$disconnect();
   }

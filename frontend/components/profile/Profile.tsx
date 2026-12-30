@@ -14,15 +14,25 @@ import TicketCard from '@/components/profile/TicketCard';
 
 export default function Profile() {
   const { data, setData, ready } = useContext(DemoContext);
-  const { isAuthenticated } = useAuth();
+  const { user: authUser, isAuthenticated } = useAuth();
   const [form, setForm] = useState(data.user);
   const [saved, setSaved] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [latestBooking, setLatestBooking] = useState<Booking | null>(null);
 
   useEffect(() => {
-    if (ready) setForm(data.user);
-  }, [ready, data.user]);
+    if (!ready) return;
+    if (authUser) {
+      setForm({
+        name: authUser.name,
+        email: authUser.email,
+        city: authUser.city || data.user.city,
+        notifications: authUser.notificationsEnabled ?? data.user.notifications,
+      });
+    } else {
+      setForm(data.user);
+    }
+  }, [ready, authUser, data.user]);
 
   useEffect(() => {
     if (!isAuthenticated) {

@@ -111,9 +111,10 @@ export class EventsService {
       where: {
         status: 'PUBLISHED',
         ...(accessible !== undefined && { accessible }),
-        ...(from || to
-          ? { startsAt: { ...(from && { gte: from }), ...(to && { lte: to }) } }
-          : {}),
+        startsAt:
+          from || to
+            ? { ...(from && { gte: from }), ...(to && { lte: to }) }
+            : { gte: new Date() },
         ...(maxPrice !== undefined && { minPrice: { lte: maxPrice } }),
         ...(category && {
           category: {
