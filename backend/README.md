@@ -109,6 +109,7 @@ All environment variables are validated strictly at startup in [`src/config/env.
 | `REDIS_HOST` | No | `localhost` | Fallback Redis host when `REDIS_URL` is unset (BullMQ, Socket.IO adapter, throttler, health probe) |
 | `REDIS_PORT` | No | `6379` | Fallback Redis port (`1`–`65535`) when `REDIS_URL` is unset |
 | `HOLD_TTL_SECONDS` | No | `600` | Seat hold expiration TTL in seconds (default 10 minutes) |
+| `HOLD_SWEEP_INTERVAL_SECONDS` | No | `60` | Safety-net overdue hold sweeper interval in seconds (e.g. `3600` for scale-to-zero Postgres like Neon) |
 | `STRIPE_SECRET_KEY` | **Prod only** | — | Stripe secret/restricted key (`sk_test_`, `sk_live_`, `rk_test_`, `rk_live_`); optional in dev/test |
 | `STRIPE_WEBHOOK_SECRET` | **Prod only** | — | Stripe webhook signing secret (`whsec_...`); optional in dev/test |
 | `SWAGGER_ENABLED` | No | `true` (non-prod) / `false` (`production`) | Strict boolean (`true`/`false`/`1`/`0`) enabling `GET /docs` and `GET /docs-json` |
@@ -238,7 +239,7 @@ docker run --rm -p 3001:3001 --env-file .env eventflow-backend
 ## Scripts & Testing
 
 ```bash
-npm test              # Run 29 Vitest unit test suites (242 tests, mocked Prisma/Redis/Stripe)
+npm test              # Run 29 Vitest unit test suites (245 tests, mocked Prisma/Redis/Stripe)
 npm run test:watch    # Vitest unit tests in watch mode
 npm run test:cov      # Unit test coverage report
 npm run test:e2e      # Run 9 live PostgreSQL + Redis E2E suites (51 tests)

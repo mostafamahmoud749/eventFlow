@@ -209,4 +209,28 @@ describe('validateEnv', () => {
       ).toThrow(/REDIS_URL/);
     });
   });
+
+  describe('HOLD_SWEEP_INTERVAL_SECONDS', () => {
+    it('defaults to 60 and accepts positive integers', () => {
+      expect(validateEnv({ ...BASE_ENV }).HOLD_SWEEP_INTERVAL_SECONDS).toBe(60);
+      expect(
+        validateEnv({ ...BASE_ENV, HOLD_SWEEP_INTERVAL_SECONDS: '3600' })
+          .HOLD_SWEEP_INTERVAL_SECONDS,
+      ).toBe(3600);
+    });
+
+    it('rejects non-positive or non-integer values', () => {
+      expect(() =>
+        validateEnv({ ...BASE_ENV, HOLD_SWEEP_INTERVAL_SECONDS: '0' }),
+      ).toThrow(/HOLD_SWEEP_INTERVAL_SECONDS/);
+
+      expect(() =>
+        validateEnv({ ...BASE_ENV, HOLD_SWEEP_INTERVAL_SECONDS: '-10' }),
+      ).toThrow(/HOLD_SWEEP_INTERVAL_SECONDS/);
+
+      expect(() =>
+        validateEnv({ ...BASE_ENV, HOLD_SWEEP_INTERVAL_SECONDS: '1.5' }),
+      ).toThrow(/HOLD_SWEEP_INTERVAL_SECONDS/);
+    });
+  });
 });

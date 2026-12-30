@@ -18,7 +18,6 @@ import {
   HOLD_EXPIRY_JOB_NAME,
   HOLD_EXPIRY_QUEUE,
   HOLD_SWEEP_BATCH_SIZE,
-  HOLD_SWEEP_INTERVAL_MS,
   HOLD_SWEEP_JOB_NAME,
   HOLD_SWEEP_SCHEDULER_ID,
   holdExpiryJobId,
@@ -161,6 +160,7 @@ describe('HoldsService', () => {
     configService = {
       get: vi.fn((key: string) => {
         if (key === 'HOLD_TTL_SECONDS') return 600;
+        if (key === 'HOLD_SWEEP_INTERVAL_SECONDS') return 60;
         if (key === 'NODE_ENV') return 'development';
         throw new Error(`Unexpected config key: ${key}`);
       }),
@@ -856,7 +856,24 @@ describe('HoldsService', () => {
 
       expect(holdExpiryQueue.upsertJobScheduler).toHaveBeenCalledWith(
         HOLD_SWEEP_SCHEDULER_ID,
-        { every: HOLD_SWEEP_INTERVAL_MS },
+        { every: 60_000 },
+        { name: HOLD_SWEEP_JOB_NAME, data: {} },
+      );
+    });
+
+    it('uses configured HOLD_SWEEP_INTERVAL_SECONDS when registering the sweeper', async () => {
+      configService.get.mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'HOLD_TTL_SECONDS') return 600;
+        if (key === 'HOLD_SWEEP_INTERVAL_SECONDS') return 3600;
+        throw new Error(`Unexpected config key: ${key}`);
+      });
+
+      await service.onModuleInit();
+
+      expect(holdExpiryQueue.upsertJobScheduler).toHaveBeenCalledWith(
+        HOLD_SWEEP_SCHEDULER_ID,
+        { every: 3_600_000 },
         { name: HOLD_SWEEP_JOB_NAME, data: {} },
       );
     });

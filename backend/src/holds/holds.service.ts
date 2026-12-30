@@ -29,7 +29,6 @@ import {
   HOLD_EXPIRY_JOB_NAME,
   HOLD_EXPIRY_QUEUE,
   HOLD_SWEEP_BATCH_SIZE,
-  HOLD_SWEEP_INTERVAL_MS,
   HOLD_SWEEP_JOB_NAME,
   HOLD_SWEEP_SCHEDULER_ID,
   type HoldQueueJobData,
@@ -80,10 +79,13 @@ export class HoldsService implements OnModuleInit {
       return;
     }
 
+    const sweepIntervalMs =
+      this.config.get('HOLD_SWEEP_INTERVAL_SECONDS', { infer: true }) * 1000;
+
     try {
       await this.holdExpiryQueue.upsertJobScheduler(
         HOLD_SWEEP_SCHEDULER_ID,
-        { every: HOLD_SWEEP_INTERVAL_MS },
+        { every: sweepIntervalMs },
         { name: HOLD_SWEEP_JOB_NAME, data: {} },
       );
     } catch (error) {

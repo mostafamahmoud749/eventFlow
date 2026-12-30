@@ -66,6 +66,7 @@ export const envSchema = z
     REDIS_HOST: z.string().min(1).default('localhost'),
     REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
     HOLD_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+    HOLD_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().positive().default(60),
     STRIPE_SECRET_KEY: optionalStripeEnv(
       /^(sk|rk)_(test|live)_/,
       'STRIPE_SECRET_KEY must start with sk_test_, sk_live_, rk_test_, or rk_live_',
