@@ -1,10 +1,14 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
+import { seconds, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { createIORedisClient, RedisConnection } from 'bullmq';
 import { Redis } from 'ioredis';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { RedisThrottlerModule } from './common/throttler/redis-throttler.module.js';
+import { RedisThrottlerStorage } from './common/throttler/redis-throttler.storage.js';
 import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.schema.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -21,6 +25,20 @@ import { BookingsModule } from './bookings/bookings.module.js';
 @Module({
   imports: [
     ConfigModule,
+    ThrottlerModule.forRootAsync({
+      imports: [RedisThrottlerModule],
+      inject: [RedisThrottlerStorage],
+      useFactory: (storage: RedisThrottlerStorage) => ({
+        throttlers: [
+          {
+            name: 'default',
+            ttl: seconds(60),
+            limit: 100,
+          },
+        ],
+        storage,
+      }),
+    }),
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => {
@@ -47,6 +65,12 @@ import { BookingsModule } from './bookings/bookings.module.js';
     BookingsModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}
