@@ -22,6 +22,7 @@ import {
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PaymentService } from '../payment/payment.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import type { JwtPayload } from '../auth/types/jwt-payload.js';
 import type { BookingQueryDto } from './dto/booking-query.dto.js';
 import type { CreatePaymentIntentDto } from './dto/create-payment-intent.dto.js';
@@ -96,6 +97,7 @@ export class BookingsService {
     private readonly prisma: PrismaService,
     private readonly idempotencyService: IdempotencyService,
     private readonly paymentService: PaymentService,
+    private readonly realtimeService: RealtimeService,
     @InjectQueue(HOLD_EXPIRY_QUEUE)
     private readonly holdExpiryQueue: Queue<HoldQueueJobData>,
   ) {}
@@ -506,9 +508,9 @@ export class BookingsService {
     const outcome = await this.prisma.$transaction<PaymentSucceededOutcome>(
       async (tx) => {
         const [booking] = await tx.$queryRaw<
-          { id: string; status: BookingStatus }[]
+          { id: string; eventId: string; status: BookingStatus }[]
         >`
-          SELECT id, status
+          SELECT id, "eventId", status
           FROM "Booking"
           WHERE id = ${bookingId}
           FOR UPDATE
@@ -631,11 +633,22 @@ export class BookingsService {
           },
         });
 
-        return { action: 'confirmed', bookingId: booking.id };
+        return {
+          action: 'confirmed',
+          bookingId: booking.id,
+          eventId: booking.eventId,
+          seatIds,
+        };
       },
     );
 
     if (outcome.action === 'confirmed') {
+      this.realtimeService.emitSeatsUpdated(
+        outcome.eventId,
+        outcome.seatIds,
+        'BOOKED',
+      );
+
       try {
         await this.holdExpiryQueue.remove(holdExpiryJobId(outcome.bookingId));
       } catch (error) {

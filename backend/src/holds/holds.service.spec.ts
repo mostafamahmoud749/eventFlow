@@ -12,6 +12,7 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import type { Prisma } from '../generated/prisma/client.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { MAX_SEATS_PER_USER_PER_EVENT } from './dto/create-hold.dto.js';
 import {
   HOLD_EXPIRY_JOB_NAME,
@@ -101,6 +102,7 @@ describe('HoldsService', () => {
   let tx: ReturnType<typeof createPrismaMock>['tx'];
   let idempotencyService: { execute: ReturnType<typeof vi.fn> };
   let configService: { get: ReturnType<typeof vi.fn> };
+  let realtimeService: { emitSeatsUpdated: ReturnType<typeof vi.fn> };
   let holdExpiryQueue: {
     add: ReturnType<typeof vi.fn>;
     remove: ReturnType<typeof vi.fn>;
@@ -164,6 +166,10 @@ describe('HoldsService', () => {
       }),
     };
 
+    realtimeService = {
+      emitSeatsUpdated: vi.fn(),
+    };
+
     holdExpiryQueue = {
       add: vi.fn().mockResolvedValue({}),
       remove: vi.fn().mockResolvedValue(1),
@@ -176,6 +182,7 @@ describe('HoldsService', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: IdempotencyService, useValue: idempotencyService },
         { provide: ConfigService, useValue: configService },
+        { provide: RealtimeService, useValue: realtimeService },
         {
           provide: getQueueToken(HOLD_EXPIRY_QUEUE),
           useValue: holdExpiryQueue,
@@ -317,6 +324,11 @@ describe('HoldsService', () => {
         { bookingId: 'hold-1' },
         { delay: 600_000, jobId: holdExpiryJobId('hold-1') },
       );
+      expect(realtimeService.emitSeatsUpdated).toHaveBeenCalledWith(
+        'event-1',
+        ['seat-a', 'seat-b'],
+        'HELD',
+      );
       expect(result.totalPrice).toBe(315.53);
     });
 
@@ -376,6 +388,7 @@ describe('HoldsService', () => {
 
       expect(result).toEqual(replayedHold);
       expect(holdExpiryQueue.add).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it('logs and still returns the created hold if enqueueing the expiry job fails', async () => {
@@ -510,6 +523,7 @@ describe('HoldsService', () => {
         }),
       ).rejects.toThrow(ConflictException);
       expect(holdExpiryQueue.add).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it('throws ConflictException when seat updateMany updates fewer seats than requested', async () => {
@@ -536,7 +550,12 @@ describe('HoldsService', () => {
 
     it('is a no-op when hold is already CANCELLED or EXPIRED', async () => {
       tx.$queryRaw.mockResolvedValueOnce([
-        { id: 'hold-1', status: 'CANCELLED', expiresAt: new Date() },
+        {
+          id: 'hold-1',
+          eventId: 'event-1',
+          status: 'CANCELLED',
+          expiresAt: new Date(),
+        },
       ]);
 
       await expect(
@@ -544,17 +563,24 @@ describe('HoldsService', () => {
       ).resolves.toBeUndefined();
       expect(tx.booking.update).not.toHaveBeenCalled();
       expect(holdExpiryQueue.remove).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it('throws ConflictException when trying to release a CONFIRMED booking', async () => {
       tx.$queryRaw.mockResolvedValueOnce([
-        { id: 'hold-1', status: 'CONFIRMED', expiresAt: new Date() },
+        {
+          id: 'hold-1',
+          eventId: 'event-1',
+          status: 'CONFIRMED',
+          expiresAt: new Date(),
+        },
       ]);
 
       await expect(service.deleteHold('user-1', 'hold-1')).rejects.toThrow(
         ConflictException,
       );
       expect(holdExpiryQueue.remove).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it('marks an active hold CANCELLED, releases held seats, and logs CANCELLED', async () => {
@@ -562,6 +588,7 @@ describe('HoldsService', () => {
         .mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status: 'PENDING',
             expiresAt: new Date(Date.now() + 60_000),
           },
@@ -591,6 +618,11 @@ describe('HoldsService', () => {
           action: 'CANCELLED',
         }),
       });
+      expect(realtimeService.emitSeatsUpdated).toHaveBeenCalledWith(
+        'event-1',
+        ['seat-a', 'seat-b'],
+        'AVAILABLE',
+      );
       expect(holdExpiryQueue.remove).toHaveBeenCalledWith(
         holdExpiryJobId('hold-1'),
       );
@@ -601,6 +633,7 @@ describe('HoldsService', () => {
         .mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status: 'PENDING',
             expiresAt: new Date(Date.now() - 5_000),
           },
@@ -622,6 +655,11 @@ describe('HoldsService', () => {
           action: 'EXPIRED',
         }),
       });
+      expect(realtimeService.emitSeatsUpdated).toHaveBeenCalledWith(
+        'event-1',
+        ['seat-a'],
+        'AVAILABLE',
+      );
       expect(holdExpiryQueue.remove).toHaveBeenCalledWith(
         holdExpiryJobId('hold-1'),
       );
@@ -632,6 +670,7 @@ describe('HoldsService', () => {
         .mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status: 'PENDING',
             expiresAt: new Date(Date.now() + 60_000),
           },
@@ -662,6 +701,7 @@ describe('HoldsService', () => {
         .mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status: 'PENDING',
             expiresAt: new Date(Date.now() + 60_000),
           },
@@ -677,6 +717,7 @@ describe('HoldsService', () => {
         data: { status: 'CANCELLED' },
       });
       expect(tx.seat.updateMany).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
   });
 
@@ -688,6 +729,7 @@ describe('HoldsService', () => {
       expect(tx.booking.update).not.toHaveBeenCalled();
       expect(tx.seat.updateMany).not.toHaveBeenCalled();
       expect(tx.bookingEvent.create).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it.each(['CONFIRMED', 'CANCELLED', 'EXPIRED'] as const)(
@@ -696,6 +738,7 @@ describe('HoldsService', () => {
         tx.$queryRaw.mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status,
             expiresAt: new Date(Date.now() - 5_000),
           },
@@ -705,6 +748,7 @@ describe('HoldsService', () => {
         expect(tx.booking.update).not.toHaveBeenCalled();
         expect(tx.seat.updateMany).not.toHaveBeenCalled();
         expect(tx.bookingEvent.create).not.toHaveBeenCalled();
+        expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
       },
     );
 
@@ -712,6 +756,7 @@ describe('HoldsService', () => {
       tx.$queryRaw.mockResolvedValueOnce([
         {
           id: 'hold-1',
+          eventId: 'event-1',
           status: 'PENDING',
           expiresAt: new Date(Date.now() + 60_000),
         },
@@ -721,6 +766,7 @@ describe('HoldsService', () => {
       expect(tx.booking.update).not.toHaveBeenCalled();
       expect(tx.seat.updateMany).not.toHaveBeenCalled();
       expect(tx.bookingEvent.create).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it('marks an overdue PENDING hold EXPIRED, releases its held seats, and logs EXPIRED', async () => {
@@ -728,6 +774,7 @@ describe('HoldsService', () => {
         .mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status: 'PENDING',
             expiresAt: new Date(Date.now() - 5_000),
           },
@@ -761,6 +808,11 @@ describe('HoldsService', () => {
           },
         },
       });
+      expect(realtimeService.emitSeatsUpdated).toHaveBeenCalledWith(
+        'event-1',
+        ['seat-a', 'seat-b'],
+        'AVAILABLE',
+      );
     });
 
     it('marks an overdue PENDING hold EXPIRED and skips seat updateMany when no seats are held', async () => {
@@ -768,6 +820,7 @@ describe('HoldsService', () => {
         .mockResolvedValueOnce([
           {
             id: 'hold-1',
+            eventId: 'event-1',
             status: 'PENDING',
             expiresAt: new Date(Date.now() - 5_000),
           },
@@ -783,6 +836,7 @@ describe('HoldsService', () => {
         data: { status: 'EXPIRED' },
       });
       expect(tx.seat.updateMany).not.toHaveBeenCalled();
+      expect(realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
       expect(tx.bookingEvent.create).toHaveBeenCalledWith({
         data: {
           bookingId: 'hold-1',

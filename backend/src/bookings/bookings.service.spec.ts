@@ -8,6 +8,7 @@ import {
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PaymentService } from '../payment/payment.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { BookingsService } from './bookings.service.js';
 
 function createMocks() {
@@ -60,11 +61,22 @@ function createMocks() {
     refundIntent: vi.fn(),
   };
 
+  const realtimeService = {
+    emitSeatsUpdated: vi.fn(),
+  };
+
   const holdExpiryQueue = {
     remove: vi.fn().mockResolvedValue(1),
   };
 
-  return { tx, prisma, idempotencyService, paymentService, holdExpiryQueue };
+  return {
+    tx,
+    prisma,
+    idempotencyService,
+    paymentService,
+    realtimeService,
+    holdExpiryQueue,
+  };
 }
 
 describe('BookingsService', () => {
@@ -92,6 +104,7 @@ describe('BookingsService', () => {
         { provide: PrismaService, useValue: mocks.prisma },
         { provide: IdempotencyService, useValue: mocks.idempotencyService },
         { provide: PaymentService, useValue: mocks.paymentService },
+        { provide: RealtimeService, useValue: mocks.realtimeService },
         {
           provide: getQueueToken(HOLD_EXPIRY_QUEUE),
           useValue: mocks.holdExpiryQueue,
@@ -291,7 +304,9 @@ describe('BookingsService', () => {
         bookingId: 'booking-1',
       });
       mocks.tx.$queryRaw
-        .mockResolvedValueOnce([{ id: 'booking-1', status: 'PENDING' }])
+        .mockResolvedValueOnce([
+          { id: 'booking-1', eventId: 'event-1', status: 'PENDING' },
+        ])
         .mockResolvedValueOnce([
           { id: 'seat-1', status: 'HELD', currentBookingId: 'booking-1' },
           { id: 'seat-2', status: 'HELD', currentBookingId: 'booking-1' },
@@ -334,6 +349,11 @@ describe('BookingsService', () => {
           }),
         }),
       );
+      expect(mocks.realtimeService.emitSeatsUpdated).toHaveBeenCalledWith(
+        'event-1',
+        ['seat-1', 'seat-2'],
+        'BOOKED',
+      );
       expect(mocks.holdExpiryQueue.remove).toHaveBeenCalledWith(
         holdExpiryJobId('booking-1'),
       );
@@ -345,7 +365,7 @@ describe('BookingsService', () => {
         bookingId: 'booking-1',
       });
       mocks.tx.$queryRaw.mockResolvedValueOnce([
-        { id: 'booking-1', status: 'CONFIRMED' },
+        { id: 'booking-1', eventId: 'event-1', status: 'CONFIRMED' },
       ]);
       mocks.tx.payment.findUnique.mockResolvedValue({
         id: 'pay-1',
@@ -358,6 +378,7 @@ describe('BookingsService', () => {
 
       expect(mocks.tx.ticket.createMany).not.toHaveBeenCalled();
       expect(mocks.paymentService.refundIntent).not.toHaveBeenCalled();
+      expect(mocks.realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
 
     it('automatically refunds via Stripe if the hold already expired before payment settled', async () => {
@@ -366,7 +387,7 @@ describe('BookingsService', () => {
         bookingId: 'booking-1',
       });
       mocks.tx.$queryRaw.mockResolvedValueOnce([
-        { id: 'booking-1', status: 'EXPIRED' },
+        { id: 'booking-1', eventId: 'event-1', status: 'EXPIRED' },
       ]);
       mocks.tx.payment.findUnique.mockResolvedValue({
         id: 'pay-late',
@@ -404,6 +425,7 @@ describe('BookingsService', () => {
         }),
       );
       expect(mocks.tx.ticket.createMany).not.toHaveBeenCalled();
+      expect(mocks.realtimeService.emitSeatsUpdated).not.toHaveBeenCalled();
     });
   });
 

@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { HOLD_EXPIRY_QUEUE } from '../holds/holds.constants.js';
 import { IdempotencyModule } from '../idempotency/idempotency.module.js';
 import { PaymentModule } from '../payment/payment.module.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
 import { BookingsService } from './bookings.service.js';
 import { BookingsController } from './bookings.controller.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
@@ -11,6 +12,7 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
   imports: [
     IdempotencyModule,
     PaymentModule,
+    RealtimeModule,
     BullModule.registerQueue({ name: HOLD_EXPIRY_QUEUE }),
   ],
   controllers: [BookingsController, StripeWebhookController],

@@ -16,6 +16,7 @@ import {
   type CreateHoldDto,
 } from './dto/create-hold.dto.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import {
   type BookingStatus,
   Prisma,
@@ -69,6 +70,7 @@ export class HoldsService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly idempotencyService: IdempotencyService,
     private readonly config: ConfigService<Env, true>,
+    private readonly realtimeService: RealtimeService,
     @InjectQueue(HOLD_EXPIRY_QUEUE)
     private readonly holdExpiryQueue: Queue<HoldQueueJobData>,
   ) {}
@@ -119,11 +121,16 @@ export class HoldsService implements OnModuleInit {
   }
 
   async expireHold(bookingId: string): Promise<boolean> {
-    return this.prisma.$transaction(async (tx) => {
+    const expired = await this.prisma.$transaction(async (tx) => {
       const [hold] = await tx.$queryRaw<
-        { id: string; status: BookingStatus; expiresAt: Date }[]
+        {
+          id: string;
+          eventId: string;
+          status: BookingStatus;
+          expiresAt: Date;
+        }[]
       >`
-        SELECT id, status, "expiresAt"
+        SELECT id, "eventId", status, "expiresAt"
         FROM "Booking"
         WHERE id = ${bookingId}
         FOR UPDATE
@@ -131,7 +138,7 @@ export class HoldsService implements OnModuleInit {
 
       const now = new Date();
       if (!hold || hold.status !== 'PENDING' || hold.expiresAt > now) {
-        return false;
+        return null;
       }
 
       const heldSeats = await tx.$queryRaw<{ id: string }[]>`
@@ -173,8 +180,22 @@ export class HoldsService implements OnModuleInit {
         },
       });
 
-      return true;
+      return { eventId: hold.eventId, seatIds };
     });
+
+    if (!expired) {
+      return false;
+    }
+
+    if (expired.seatIds.length > 0) {
+      this.realtimeService.emitSeatsUpdated(
+        expired.eventId,
+        expired.seatIds,
+        'AVAILABLE',
+      );
+    }
+
+    return true;
   }
 
   async sweepOverdueHolds(batchSize = HOLD_SWEEP_BATCH_SIZE): Promise<number> {
@@ -440,6 +461,8 @@ export class HoldsService implements OnModuleInit {
     );
 
     if (!replayed) {
+      this.realtimeService.emitSeatsUpdated(eventId, sortedSeatIds, 'HELD');
+
       try {
         await this.holdExpiryQueue.add(
           HOLD_EXPIRY_JOB_NAME,
@@ -463,9 +486,14 @@ export class HoldsService implements OnModuleInit {
   async deleteHold(userId: string, holdId: string): Promise<void> {
     const released = await this.prisma.$transaction(async (tx) => {
       const [hold] = await tx.$queryRaw<
-        { id: string; status: BookingStatus; expiresAt: Date }[]
+        {
+          id: string;
+          eventId: string;
+          status: BookingStatus;
+          expiresAt: Date;
+        }[]
       >`
-        SELECT id, status, "expiresAt"
+        SELECT id, "eventId", status, "expiresAt"
         FROM "Booking"
         WHERE id = ${holdId} AND "userId" = ${userId}
         FOR UPDATE
@@ -474,7 +502,7 @@ export class HoldsService implements OnModuleInit {
       if (!hold) throw new NotFoundException('Hold not found');
 
       if (hold.status === 'CANCELLED' || hold.status === 'EXPIRED') {
-        return false;
+        return null;
       }
 
       if (hold.status === 'CONFIRMED') {
@@ -523,10 +551,18 @@ export class HoldsService implements OnModuleInit {
         },
       });
 
-      return true;
+      return { eventId: hold.eventId, seatIds };
     });
 
     if (released) {
+      if (released.seatIds.length > 0) {
+        this.realtimeService.emitSeatsUpdated(
+          released.eventId,
+          released.seatIds,
+          'AVAILABLE',
+        );
+      }
+
       try {
         await this.holdExpiryQueue.remove(holdExpiryJobId(holdId));
       } catch (error) {
