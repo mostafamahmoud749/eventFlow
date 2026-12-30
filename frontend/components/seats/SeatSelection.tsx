@@ -14,7 +14,14 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import type { Event, EventSeatsResponse, Seat, SeatHold } from '@/types';
+import type {
+  Event,
+  EventSeatsResponse,
+  RealtimeConnectionStatus,
+  Seat,
+  SeatHold,
+  SeatsUpdatedEvent,
+} from '@/types';
 import { getEventApi } from '@/lib/api/events';
 import { getEventSeatsApi } from '@/lib/api/seats';
 import {
@@ -31,10 +38,37 @@ import EmptyState from '@/components/common/EmptyState';
 import SeatGrid from '@/components/seats/SeatGrid';
 import BookingSummary from '@/components/seats/BookingSummary';
 import { getPublicEventHref } from '@/lib/events';
-import { getTotals } from '@/lib/seats';
+import { applySeatsUpdate, getTotals } from '@/lib/seats';
+import { useEventSeatsSocket } from '@/lib/socket/useEventSeatsSocket';
 import { formatDate, formatPrice } from '@/lib/format';
 
 type SeatSelectionProps = { id?: string };
+
+const CONNECTION_STATUS_META: Record<
+  RealtimeConnectionStatus,
+  { label: string; dotClass: string; badgeClass: string }
+> = {
+  connected: {
+    label: 'Live updates',
+    dotClass: 'bg-brand',
+    badgeClass: 'border-brand/20 bg-mint text-brand',
+  },
+  connecting: {
+    label: 'Connecting…',
+    dotClass: 'bg-muted animate-pulse',
+    badgeClass: 'border-line bg-white text-muted',
+  },
+  reconnecting: {
+    label: 'Reconnecting…',
+    dotClass: 'bg-amber animate-pulse',
+    badgeClass: 'border-amber/30 bg-amber-50 text-amber',
+  },
+  disconnected: {
+    label: 'Live updates off',
+    dotClass: 'bg-muted/50',
+    badgeClass: 'border-line bg-white text-muted',
+  },
+};
 
 function formatCountdown(seconds: number): string {
   const clamped = Math.max(0, seconds);
@@ -206,6 +240,51 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
     },
     [eventIdOrSlug, refreshing, isAuthenticated, event, loadActiveHolds],
   );
+
+  const handleSeatsUpdated = useCallback(
+    (update: SeatsUpdatedEvent) => {
+      setSeatMap((prev) => (prev ? applySeatsUpdate(prev, update) : prev));
+
+      const updatedSeatIds = new Set(update.seatIds);
+
+      if (update.status !== 'AVAILABLE' && !creatingHold) {
+        const evictedSeats = selected.filter((seat) => updatedSeatIds.has(seat.id));
+        if (evictedSeats.length > 0) {
+          pendingHoldRef.current = null;
+          setSelected((prev) => prev.filter((seat) => !updatedSeatIds.has(seat.id)));
+          const labels = evictedSeats.map((seat) => seat.label).join(', ');
+          const statusPhrase = update.status === 'BOOKED' ? 'booked' : 'held';
+          setNotice(
+            evictedSeats.length === 1
+              ? `Seat ${labels} was just ${statusPhrase} and removed from your selection.`
+              : `Seats ${labels} were just ${statusPhrase} and removed from your selection.`,
+          );
+        }
+      }
+
+      if (isAuthenticated && event) {
+        const affectsActiveHold = activeHolds.some((hold) =>
+          hold.seats.some((seat) => updatedSeatIds.has(seat.id)),
+        );
+        if (affectsActiveHold) {
+          void loadActiveHolds(event.id);
+        }
+      }
+    },
+    [creatingHold, selected, isAuthenticated, event, activeHolds, loadActiveHolds],
+  );
+
+  const handleSocketReconnect = useCallback(() => {
+    void refreshSeats({ preserveError: true });
+  }, [refreshSeats]);
+
+  const { connectionStatus } = useEventSeatsSocket({
+    eventId: loading ? null : event?.id,
+    onSeatsUpdated: handleSeatsUpdated,
+    onReconnect: handleSocketReconnect,
+  });
+
+  const connectionMeta = CONNECTION_STATUS_META[connectionStatus];
 
   useEffect(() => {
     if (!activeHolds.length) return;
@@ -393,10 +472,23 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
             </span>
           </div>
         </div>
-        <Button variant="secondary" onClick={() => void refreshSeats()} disabled={refreshing}>
-          <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
-          {refreshing ? 'Refreshing…' : 'Refresh seats'}
-        </Button>
+        <div className="mb-6 flex flex-wrap items-center gap-3 sm:mb-0">
+          <span
+            role="status"
+            aria-live="polite"
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${connectionMeta.badgeClass}`}
+          >
+            <span
+              className={`size-2 shrink-0 rounded-full ${connectionMeta.dotClass}`}
+              aria-hidden="true"
+            />
+            {connectionMeta.label}
+          </span>
+          <Button variant="secondary" onClick={() => void refreshSeats()} disabled={refreshing}>
+            <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Refreshing…' : 'Refresh seats'}
+          </Button>
+        </div>
       </div>
 
       {visibleActiveHolds.length > 0 && (
