@@ -36,7 +36,6 @@ import {
 } from './zod-to-openapi.js';
 
 export interface BuildOpenApiDocumentOptions {
-  port?: number;
   serverUrl?: string;
   version?: string;
 }
@@ -1883,8 +1882,7 @@ function buildPaths(): OpenApiDocument['paths'] {
 export function buildOpenApiDocument(
   options: BuildOpenApiDocumentOptions = {},
 ): OpenApiDocument {
-  const serverUrl =
-    options.serverUrl ?? `http://localhost:${options.port ?? 3001}`;
+  const serverUrl = options.serverUrl ?? '/';
   const version = options.version ?? '1.0.0';
 
   return {

@@ -73,8 +73,10 @@ describe('RedisIoAdapter', () => {
 
     adapter = new RedisIoAdapter(mockApp, {
       corsOrigins: ['http://localhost:3000', 'https://event-flow.example'],
-      redisHost: 'redis.local',
-      redisPort: 6380,
+      redis: {
+        host: 'redis.local',
+        port: 6380,
+      },
     });
   });
 
@@ -183,5 +185,32 @@ describe('RedisIoAdapter', () => {
     expect(adapter.isRedisConnected).toBe(false);
     expect(mockPubClient.quit).toHaveBeenCalledTimes(1);
     expect(mockSubClient.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards auth, db, and TLS options to the pub/sub Redis clients', async () => {
+    const tlsAdapter = new RedisIoAdapter(mockApp, {
+      corsOrigins: ['https://event-flow.example'],
+      redis: {
+        host: 'redis.cloud.example',
+        port: 16379,
+        username: 'default',
+        password: 'secret',
+        db: 1,
+        tls: { servername: 'redis.cloud.example' },
+      },
+    });
+
+    await tlsAdapter.connectToRedis();
+
+    expect(mockRedisCtor).toHaveBeenCalledWith({
+      host: 'redis.cloud.example',
+      port: 16379,
+      username: 'default',
+      password: 'secret',
+      db: 1,
+      tls: { servername: 'redis.cloud.example' },
+      lazyConnect: true,
+      connectTimeout: 5_000,
+    });
   });
 });

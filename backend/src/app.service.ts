@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
 import type { Env } from './config/env.schema.js';
+import { getRedisConnectionConfig } from './config/redis-config.js';
 import { PrismaService } from './prisma/prisma.service.js';
 
 const HEALTH_CHECK_TIMEOUT_MS = 2_000;
@@ -33,8 +34,7 @@ export class AppService implements OnModuleDestroy {
     private readonly config: ConfigService<Env, true>,
   ) {
     this.redis = new Redis({
-      host: this.config.get('REDIS_HOST', { infer: true }),
-      port: this.config.get('REDIS_PORT', { infer: true }),
+      ...getRedisConnectionConfig(this.config),
       lazyConnect: true,
       connectTimeout: HEALTH_CHECK_TIMEOUT_MS,
       commandTimeout: HEALTH_CHECK_TIMEOUT_MS,

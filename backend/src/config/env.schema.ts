@@ -1,4 +1,23 @@
 import { z } from 'zod';
+import { parseRedisUrl } from './redis-config.js';
+
+const optionalRedisUrl = () =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((val) => (val === '' ? undefined : val))
+    .superRefine((val, ctx) => {
+      if (val === undefined) return;
+      try {
+        parseRedisUrl(val);
+      } catch (error) {
+        ctx.addIssue({
+          code: 'custom',
+          message: error instanceof Error ? error.message : 'Invalid REDIS_URL',
+        });
+      }
+    });
 
 const optionalStripeEnv = (pattern: RegExp, message: string) =>
   z
@@ -43,6 +62,7 @@ export const envSchema = z
       .int()
       .positive()
       .default(604800),
+    REDIS_URL: optionalRedisUrl(),
     REDIS_HOST: z.string().min(1).default('localhost'),
     REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
     HOLD_TTL_SECONDS: z.coerce.number().int().positive().default(600),

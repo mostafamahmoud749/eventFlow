@@ -25,6 +25,7 @@ import type { App } from 'supertest/types.js';
 import type { MockInstance } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import type { Env } from '../src/config/env.schema.js';
+import { getRedisConnectionConfig } from '../src/config/redis-config.js';
 import { HoldExpiryProcessor } from '../src/holds/hold-expiry.processor.js';
 import {
   HOLD_EXPIRY_QUEUE,
@@ -238,10 +239,7 @@ describe('Concurrency, Idempotency Races & Expiry-vs-Checkout (e2e)', () => {
     const processor = app.get(HoldExpiryProcessor);
     await processor.worker.waitUntilReady();
 
-    redis = new Redis({
-      host: config.get('REDIS_HOST', { infer: true }),
-      port: config.get('REDIS_PORT', { infer: true }),
-    });
+    redis = new Redis(getRedisConnectionConfig(config));
 
     createIntentSpy = vi
       .spyOn(paymentService, 'createIntent')

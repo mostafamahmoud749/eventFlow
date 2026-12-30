@@ -1,7 +1,8 @@
+import type { RedisConnectionConfig } from '../../config/redis-config.js';
+
 export interface RedisIoAdapterOptions {
   corsOrigins: string[];
-  redisHost: string;
-  redisPort: number;
+  redis: RedisConnectionConfig;
   keyPrefix?: string;
   connectTimeoutMs?: number;
 }

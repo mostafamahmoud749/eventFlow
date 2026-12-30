@@ -12,6 +12,7 @@ import { RedisThrottlerModule } from './common/throttler/redis-throttler.module.
 import { RedisThrottlerStorage } from './common/throttler/redis-throttler.storage.js';
 import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.schema.js';
+import { getRedisConnectionConfig } from './config/redis-config.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CategoriesModule } from './categories/categories.module.js';
@@ -48,10 +49,7 @@ import { RealtimeModule } from './realtime/realtime.module.js';
           createIORedisClient(new Redis(opts));
 
         return {
-          connection: {
-            host: config.get('REDIS_HOST', { infer: true }),
-            port: config.get('REDIS_PORT', { infer: true }),
-          },
+          connection: getRedisConnectionConfig(config),
         };
       },
     }),

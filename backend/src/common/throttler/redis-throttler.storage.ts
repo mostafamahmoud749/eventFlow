@@ -4,6 +4,7 @@ import type { ThrottlerStorage } from '@nestjs/throttler';
 import type { ThrottlerStorageRecord } from '@nestjs/throttler/dist/throttler-storage-record.interface.js';
 import { Redis } from 'ioredis';
 import type { Env } from '../../config/env.schema.js';
+import { getRedisConnectionConfig } from '../../config/redis-config.js';
 
 const REDIS_THROTTLE_TIMEOUT_MS = 1_000;
 const THROTTLE_KEY_PREFIX = 'eventflow:throttle';
@@ -53,16 +54,14 @@ export class RedisThrottlerStorage
 
   constructor(private readonly config: ConfigService<Env, true>) {
     this.redis = new Redis({
-      host: this.config.get('REDIS_HOST', { infer: true }),
-      port: this.config.get('REDIS_PORT', { infer: true }),
+      ...getRedisConnectionConfig(this.config),
       lazyConnect: true,
       connectTimeout: REDIS_THROTTLE_TIMEOUT_MS,
       commandTimeout: REDIS_THROTTLE_TIMEOUT_MS,
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
     });
-    this.redis.on('error', () => {
-    });
+    this.redis.on('error', () => {});
   }
 
   async onModuleDestroy(): Promise<void> {

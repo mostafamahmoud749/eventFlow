@@ -25,6 +25,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import type { Env } from '../src/config/env.schema.js';
+import { getRedisConnectionConfig } from '../src/config/redis-config.js';
 import { HoldExpiryProcessor } from '../src/holds/hold-expiry.processor.js';
 import {
   HOLD_EXPIRY_QUEUE,
@@ -329,13 +330,11 @@ describe('Real-Time Seat Updates (e2e)', () => {
       .split(',')
       .map((origin) => origin.trim())
       .filter(Boolean);
-    const redisHost = config.get('REDIS_HOST', { infer: true });
-    const redisPort = config.get('REDIS_PORT', { infer: true });
+    const redisConfig = getRedisConnectionConfig(config);
 
     redisIoAdapter = new RedisIoAdapter(app, {
       corsOrigins,
-      redisHost,
-      redisPort,
+      redis: redisConfig,
       keyPrefix: `eventflow:socket.io:e2e:${runId}`,
     });
     await redisIoAdapter.connectToRedis();
@@ -346,8 +345,7 @@ describe('Real-Time Seat Updates (e2e)', () => {
     serverUrl = await app.getUrl();
 
     redisCleanupClient = new Redis({
-      host: redisHost,
-      port: redisPort,
+      ...redisConfig,
       lazyConnect: true,
     });
     redisCleanupClient.on('error', () => {});

@@ -105,8 +105,9 @@ All environment variables are validated strictly at startup in [`src/config/env.
 | `JWT_SECRET` | **Yes** | — | JWT signing secret (minimum 32 characters) |
 | `JWT_EXPIRES_IN_SECONDS` | No | `3600` | Access token TTL in seconds |
 | `REFRESH_TOKEN_EXPIRES_IN_SECONDS` | No | `604800` | Refresh token TTL in seconds (7 days) |
-| `REDIS_HOST` | No | `localhost` | Redis host (BullMQ, Socket.IO adapter, throttler, health probe) |
-| `REDIS_PORT` | No | `6379` | Redis port (`1`–`65535`) |
+| `REDIS_URL` | No | — | Full `redis://` or `rediss://` URL (auth, DB index, `?family=0`, TLS SNI); takes precedence over `REDIS_HOST`/`REDIS_PORT` |
+| `REDIS_HOST` | No | `localhost` | Fallback Redis host when `REDIS_URL` is unset (BullMQ, Socket.IO adapter, throttler, health probe) |
+| `REDIS_PORT` | No | `6379` | Fallback Redis port (`1`–`65535`) when `REDIS_URL` is unset |
 | `HOLD_TTL_SECONDS` | No | `600` | Seat hold expiration TTL in seconds (default 10 minutes) |
 | `STRIPE_SECRET_KEY` | **Prod only** | — | Stripe secret/restricted key (`sk_test_`, `sk_live_`, `rk_test_`, `rk_live_`); optional in dev/test |
 | `STRIPE_WEBHOOK_SECRET` | **Prod only** | — | Stripe webhook signing secret (`whsec_...`); optional in dev/test |
@@ -237,7 +238,7 @@ docker run --rm -p 3001:3001 --env-file .env eventflow-backend
 ## Scripts & Testing
 
 ```bash
-npm test              # Run 28 Vitest unit test suites (229 tests, mocked Prisma/Redis/Stripe)
+npm test              # Run 29 Vitest unit test suites (242 tests, mocked Prisma/Redis/Stripe)
 npm run test:watch    # Vitest unit tests in watch mode
 npm run test:cov      # Unit test coverage report
 npm run test:e2e      # Run 9 live PostgreSQL + Redis E2E suites (51 tests)

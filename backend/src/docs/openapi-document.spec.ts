@@ -81,7 +81,7 @@ function resolveParameters(
 }
 
 describe('buildOpenApiDocument', () => {
-  const doc = buildOpenApiDocument({ port: 3001 });
+  const doc = buildOpenApiDocument();
   const operations = getAllOperations(doc);
 
   it('produces a valid OpenAPI 3.1.0 document skeleton', () => {
@@ -91,7 +91,11 @@ describe('buildOpenApiDocument', () => {
     );
     expect(doc.info.title).toBe('EventFlow API');
     expect(doc.info.version).toBe('1.0.0');
-    expect(doc.servers?.[0]?.url).toBe('http://localhost:3001');
+    expect(doc.servers?.[0]?.url).toBe('/');
+    expect(
+      buildOpenApiDocument({ serverUrl: 'https://api.eventflow.dev' })
+        .servers?.[0]?.url,
+    ).toBe('https://api.eventflow.dev');
     expect(doc.tags?.map((tag) => tag.name)).toEqual([
       'Health',
       'Auth',

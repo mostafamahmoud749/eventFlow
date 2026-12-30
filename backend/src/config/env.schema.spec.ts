@@ -163,4 +163,50 @@ describe('validateEnv', () => {
       ).toThrow(/SWAGGER_ENABLED/);
     });
   });
+
+  describe('REDIS_URL', () => {
+    it('allows omitted or blank REDIS_URL and preserves REDIS_HOST/REDIS_PORT defaults', () => {
+      const omitted = validateEnv({ ...BASE_ENV });
+      expect(omitted.REDIS_URL).toBeUndefined();
+      expect(omitted.REDIS_HOST).toBe('localhost');
+      expect(omitted.REDIS_PORT).toBe(6379);
+
+      const blank = validateEnv({ ...BASE_ENV, REDIS_URL: '   ' });
+      expect(blank.REDIS_URL).toBeUndefined();
+    });
+
+    it('accepts valid redis:// and rediss:// URLs and trims surrounding whitespace', () => {
+      const plain = validateEnv({
+        ...BASE_ENV,
+        REDIS_URL: '  redis://default:secret@redis.example.com:12345  ',
+      });
+      expect(plain.REDIS_URL).toBe(
+        'redis://default:secret@redis.example.com:12345',
+      );
+
+      const tls = validateEnv({
+        ...BASE_ENV,
+        REDIS_URL: 'rediss://default:secret@redis.example.com:6380/0?family=0',
+      });
+      expect(tls.REDIS_URL).toBe(
+        'rediss://default:secret@redis.example.com:6380/0?family=0',
+      );
+    });
+
+    it('rejects malformed or non-redis REDIS_URL values', () => {
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          REDIS_URL: 'https://redis.example.com:6379',
+        }),
+      ).toThrow(/REDIS_URL/);
+
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          REDIS_URL: 'redis://localhost:6379/invalid',
+        }),
+      ).toThrow(/REDIS_URL/);
+    });
+  });
 });

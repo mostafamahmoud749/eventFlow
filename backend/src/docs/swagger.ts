@@ -114,9 +114,7 @@ export function setupSwagger(
     return { enabled: false, docsPath, jsonPath };
   }
 
-  const port = config.get('PORT', { infer: true });
   const document = buildOpenApiDocument({
-    port,
     serverUrl: options.serverUrl,
   });
 

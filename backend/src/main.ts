@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import type { Env } from './config/env.schema.js';
+import { getRedisConnectionConfig } from './config/redis-config.js';
 import { createHelmetMiddleware, setupSwagger } from './docs/swagger.js';
 import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
 
@@ -37,8 +38,7 @@ async function bootstrap() {
 
   const redisIoAdapter = new RedisIoAdapter(app, {
     corsOrigins,
-    redisHost: config.get('REDIS_HOST', { infer: true }),
-    redisPort: config.get('REDIS_PORT', { infer: true }),
+    redis: getRedisConnectionConfig(config),
   });
 
   try {
@@ -59,17 +59,17 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   try {
-    await app.listen(port);
+    await app.listen(port, '0.0.0.0');
   } catch (error) {
     await redisIoAdapter.dispose();
     throw error;
   }
 
-  logger.log(`API listening on port ${port}`);
+  logger.log(`API listening on 0.0.0.0:${port}`);
   logger.log(`CORS allowed origins: ${corsOrigins.join(', ')}`);
   if (swagger.enabled) {
     logger.log(
-      `OpenAPI docs available at http://localhost:${port}${swagger.docsPath} (JSON: ${swagger.jsonPath})`,
+      `OpenAPI docs available at ${swagger.docsPath} (JSON: ${swagger.jsonPath})`,
     );
   }
 }

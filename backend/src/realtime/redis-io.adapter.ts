@@ -3,6 +3,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import type { Server, ServerOptions } from 'socket.io';
+import type { RedisConnectionConfig } from '../config/redis-config.js';
 import type { RedisIoAdapterOptions } from './types/redis-io-adapter-options.js';
 
 const DEFAULT_REDIS_ADAPTER_KEY_PREFIX = 'eventflow:socket.io';
@@ -11,8 +12,7 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
 export class RedisIoAdapter extends IoAdapter {
   protected override readonly logger = new Logger(RedisIoAdapter.name);
   private readonly corsOrigins: string[];
-  private readonly redisHost: string;
-  private readonly redisPort: number;
+  private readonly redisConfig: RedisConnectionConfig;
   private readonly keyPrefix: string;
   private readonly connectTimeoutMs: number;
   private pubClient: Redis | null = null;
@@ -22,8 +22,7 @@ export class RedisIoAdapter extends IoAdapter {
   constructor(app: INestApplicationContext, options: RedisIoAdapterOptions) {
     super(app);
     this.corsOrigins = options.corsOrigins;
-    this.redisHost = options.redisHost;
-    this.redisPort = options.redisPort;
+    this.redisConfig = options.redis;
     this.keyPrefix = options.keyPrefix ?? DEFAULT_REDIS_ADAPTER_KEY_PREFIX;
     this.connectTimeoutMs =
       options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
@@ -39,8 +38,7 @@ export class RedisIoAdapter extends IoAdapter {
     }
 
     const pubClient = new Redis({
-      host: this.redisHost,
-      port: this.redisPort,
+      ...this.redisConfig,
       lazyConnect: true,
       connectTimeout: this.connectTimeoutMs,
     });
