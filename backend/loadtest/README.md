@@ -8,25 +8,38 @@ Defined in [`docker-compose.loadtest.yml`](../docker-compose.loadtest.yml) (isol
 
 | Service | Image / Target | CPU Limit | RAM Limit | Host Port | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `api` | `./Dockerfile` (`runner`) | `1.0` CPU | `512 MB` | `3002 -> 3001` | `NODE_ENV=production`, `SWAGGER_ENABLED=false` |
+| `api` | `./Dockerfile` (`runner`) | `1.0` CPU | `512 MB` | `3002 -> 3001` | `oven/bun:1-slim`, `NODE_ENV=production`, `SWAGGER_ENABLED=false` |
 | `postgres` | `postgres:16-alpine` | `2.0` CPU | `1 GB` | `5433 -> 5432` | `max_connections=100`, verbose error logging |
 | `redis` | `redis:7-alpine` | `0.5` CPU | `256 MB` | `6380 -> 6379` | `--appendonly yes --maxmemory-policy noeviction` |
-| `migrator` | `./Dockerfile` (`migrator`) | — | — | — | Runs `prisma migrate deploy` before `api` starts |
+| `migrator` | `./Dockerfile` (`migrator`) | — | — | — | Runs `prisma migrate deploy` via Bun before `api` starts |
 
-## Verified Single-Node Benchmark (`journey`)
+## Verified Single-Node Benchmarks (`journey`: Node 22 vs. Bun 1.5)
 
-Measured locally against the resource-capped Docker stack above (`api`: `1.0` CPU / `512 MB` RAM, `postgres`: `2.0` CPU / `1 GB` RAM, `redis`: `0.5` CPU / `256 MB` RAM) with `VUS=260 DURATION=5m ./loadtest/run.sh journey`:
+Measured locally under identical [`docker-compose.loadtest.yml`](../docker-compose.loadtest.yml) limits (`api`: `1.0` CPU / `512 MB` RAM, `postgres`: `2.0` CPU / `1 GB` RAM, `redis`: `0.5` CPU / `256 MB` RAM) with `DURATION=5m`, `THINK_TIME_SCALE=1`, and zero application-logic changes. Every passing run recorded **`100%` checks**, **`0` errors**, **`0` deadlocks**, and **`10/10` SQL invariants PASS**.
 
-| Metric | Observed Result (`260 VUs`, 5 min) | Threshold |
-| --- | --- | --- |
-| **Total Requests / Throughput** | `65,960` requests (**`217.9 req/s`**) across `7,443` journeys | — |
-| **Checks Passed** | **`127,744 / 127,744` (`100.00%`)** | `> 99%` |
-| **HTTP `5xx` / Failed / Transport / `429`** | **`0`** / **`0.00%`** / **`0`** / **`0`** | `0` / `< 1%` |
-| **Seat Holds & Idempotency** | `2,871` created & released, `444` clean `409` conflicts, `859` replays (**`0` mismatches**) | `0` mismatches |
-| **Overall Latency (`http_req_duration`)** | `p50 = 499ms` \| **`p95 = 1,438ms`** | `p95 < 1,500ms` |
-| **Seat Map (`GET /events/:id/seats`)** | `p50 = 557ms` \| **`p95 = 1,182ms`** | `p95 < 1,500ms` |
-| **Hold Creation (`POST /holds`)** | `p50 = 725ms` \| **`p95 = 1,309ms`** | `p95 < 2,000ms` |
-| **Post-Run SQL & Deadlock Invariants** | **10/10 PASS** (`0` oversells, `0` quota leaks, `0` `40P01` deadlocks) | All pass |
+Switching the production container from `node:22-alpine` to `oven/bun:1-slim` (Bun 1.5) delivered **3.08× max passing VUs** (`260 → 800 VUs`) and **2.91× sustained throughput** (`217.9 → 634.2 req/s`) on identical `1.0 CPU / 512 MB` hardware:
+
+| Metric | Node 22 — `260 VUs` (Max) | Bun 1.5 — `260 VUs` (Same Load) | Bun 1.5 — `800 VUs` (Max) | Threshold |
+| --- | --- | --- | --- | --- |
+| **Container Image** | `node:22-alpine` | `oven/bun:1-slim` | `oven/bun:1-slim` | — |
+| **Throughput** | **`217.9 req/s`** | **`515.7 req/s`** (**2.37×**) | **`634.2 req/s`** (**2.91×**) | — |
+| **Total Requests / Journeys** | `65,960` / `7,443` | `155,632` / `17,596` | `192,674` / `21,474` | — |
+| **Checks Passed** | **`100%`** | **`100%`** | **`100%`** | `> 99%` |
+| **HTTP `5xx` / Failed / Transport / `429`** | **`0`** / **`0.00%`** / **`0`** / **`0`** | **`0`** / **`0.00%`** / **`0`** / **`0`** | **`0`** / **`0.00%`** / **`0`** / **`0`** | `0` / `< 1%` |
+| **Holds Created & Released** | `2,871` (`444` clean `409`s) | `6,686` | `7,486` (`4,424` clean `409`s) | — |
+| **Idempotent Replays / Mismatches** | `859` / **`0`** | `1,997` / **`0`** | `2,224` / **`0`** | `0` mismatches |
+| **Overall Latency (`http_req_duration`)** | `p50 = 499ms` \| **`p95 = 1,438ms`** | `p50 = 6.0ms` \| **`p95 = 65.9ms`** (**22× lower**) | `p50 = 601ms` \| **`p95 = 1,492ms`** | `p95 < 1,500ms` |
+| **Seat Map (`GET /events/:id/seats`)** | **`p95 = 1,182ms`** | **`p95 = 54.8ms`** | **`p95 = 910ms`** | `p95 < 1,500ms` |
+| **Hold Creation (`POST /holds`)** | **`p95 = 1,309ms`** | **`p95 = 129.2ms`** | **`p95 = 1,283ms`** | `p95 < 2,000ms` |
+| **Post-Run SQL & Deadlock Invariants** | **10/10 PASS** (`0` deadlocks) | **10/10 PASS** (`0` deadlocks) | **10/10 PASS** (`0` deadlocks) | All pass |
+| **Verdict** | **PASS (Node 22 ceiling)** | **PASS (2.37× RPS, 22× lower p95)** | **PASS (3.08× VUs, 2.91× RPS)** | All pass |
+
+### Ceiling & Runtime Notes
+- **Sustained 5-minute ceilings (`1.0 CPU / 512 MB`):**
+  - **Node 22 (`node:22-alpine`):** Max passing **`260 VUs`** (`217.9 req/s`, `p95 = 1,438ms`). Stepping up to `275 VUs` (5m) breached `< 1,500ms` at `p95 = 1,598ms`.
+  - **Bun 1.5 (`oven/bun:1-slim`):** Passed `700 VUs` (5m) at `640.4 req/s` (`p95 = 1,178ms`) and maxed out passing at **`800 VUs`** (5m, `634.2 req/s`, `p95 = 1,492ms`). At `850 VUs` (90s), overall `p95` breached `< 1,500ms` at `1,837ms` while maintaining `0` errors.
+- **Why Bun 1.5 scales ~3× further on 1 vCPU:** Under a `1.0` vCPU cap, Node 22 saturated CPU around `~218 req/s` across HTTP/Express request handling, JSON serialization, Zod validation, and JS PostgreSQL/Redis drivers. Bun 1.5's native Zig `node:http` engine and JavaScriptCore (JSC) pushed `~634 req/s` on the same container budget before saturating.
+- **Production vs. CI runtime split:** The production container runs on `oven/bun:1-slim` (with `Stripe.webhooks.constructEventAsync` for cross-runtime WebCrypto compatibility), while GitHub Actions CI unit and live E2E tests continue running on Node 22.
 
 > **Methodology note:** Local Docker bridge networking has ~0.2ms API ↔ Postgres/Redis RTT, so these numbers represent single-container compute/locking capacity under constrained CPU/RAM; over remote cloud DB RTT (5–15ms), expect higher lock hold times and lower single-node RPS.
 

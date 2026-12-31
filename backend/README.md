@@ -23,7 +23,7 @@ For deeper schema notes, database constraints, and phase-by-phase engineering hi
    - Runs a 60-second repeatable safety-net sweeper (`sweep-overdue-holds`, batch size `100`) to recover any missed jobs. Both execute atomic `expireHold(bookingId)` (`Booking FOR UPDATE` → `Seat ORDER BY id ASC FOR UPDATE`) and emit `seats:updated` post-commit.
 4. **Stripe Checkout, HMAC Webhooks & Auto-Refunds ([`src/payment/payment.service.ts`](src/payment/payment.service.ts), [`src/bookings/bookings.service.ts`](src/bookings/bookings.service.ts), [`src/bookings/stripe-webhook.controller.ts`](src/bookings/stripe-webhook.controller.ts)):**
    - `POST /bookings/:id/payment-intent` locks the active hold, optionally updates `attendeeName`/`attendeeEmail`, creates or reuses a Stripe `PaymentIntent` in `EGP` piasters with deterministic Stripe idempotency keys (`booking:<id>:pi:<key>`), and guards against concurrent payment races and hold expiry.
-   - `POST /webhooks/stripe` verifies the `stripe-signature` HMAC against Express `rawBody` (`rawBody: true` in [`src/main.ts`](src/main.ts)).
+   - `POST /webhooks/stripe` verifies the `stripe-signature` HMAC asynchronously via `Stripe.webhooks.constructEventAsync` against Express `rawBody` (`rawBody: true` in [`src/main.ts`](src/main.ts)) for cross-runtime compatibility across Node 22 and Bun 1.5.
    - On `payment_intent.succeeded`: atomically marks `Payment` `SUCCESS`, `Booking` `CONFIRMED`, and `Seat` `BOOKED`, issues unique `EF-*` QR `Ticket`s, records `BookingEvent(CONFIRMED)`, broadcasts `seats:updated` post-commit, and cancels the BullMQ expiry job. If the hold expired, was cancelled, or was already confirmed by another payment, triggers an idempotent Stripe auto-refund (`refund:<intentId>`), marks `Payment` `REFUNDED`, and inserts a `COMPLETED` `Refund`.
    - On `payment_intent.payment_failed`: marks the `Payment` `FAILED` and logs `PAYMENT_FAILED` while keeping the active hold alive so the attendee can retry with another card.
    - Partial unique index `Payment_bookingId_success_key` on `Payment(bookingId) WHERE status = 'SUCCESS'` prevents double-confirmation at the database level.
@@ -218,7 +218,7 @@ Payloads contain public seat availability deltas only — no user IDs, booking I
 
 ## Docker Production Build
 
-[`Dockerfile`](Dockerfile) is a 4-stage `node:22-alpine` build (`prod-deps`, `builder`, `migrator`, `runner`) running as the non-root `node` user. The `runner` image sets `NODE_ENV=production`, exposes port `3001`, and includes a built-in `HEALTHCHECK` against `GET /health`.
+[`Dockerfile`](Dockerfile) is a 4-stage `oven/bun:1-slim` (Bun 1.5) build (`prod-deps`, `builder`, `migrator`, `runner`) running as the non-root `bun` user. The `migrator` stage runs `prisma migrate deploy` via Bun, and the `runner` stage sets `NODE_ENV=production`, executes `bun dist/main.js`, exposes port `3001`, and includes a built-in `HEALTHCHECK` against `GET /health`. CI unit and live E2E suites continue running on Node 22 (with `Stripe.webhooks.constructEventAsync` ensuring cross-runtime webhook verification).
 
 ```bash
 # Build the one-shot Prisma migrator image and minimal production runtime image
@@ -247,7 +247,7 @@ npm run lint          # Type-aware Oxlint check across src/ and test/
 npm run format        # Format src/ and test/ with Prettier
 npm run build         # Compile NestJS production bundle to dist/
 npm run start:dev     # Watch-mode dev server
-npm run start:prod    # Run compiled dist/main
+npm run start:prod    # Run compiled dist/main.js with Bun
 npm run db:generate   # Generate Prisma Client (ESM)
 npm run db:migrate    # Run Prisma migrations in dev mode
 npm run db:seed       # Run idempotent sample data seed
@@ -256,7 +256,7 @@ npm run db:studio     # Open Prisma Studio
 
 ### Live E2E Test Coverage (`npm run test:e2e`)
 
-All 9 E2E suites run against live PostgreSQL 16 and Redis 7 (start containers first with `docker compose up -d`) and are automatically executed in GitHub Actions CI ([`../.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
+All 9 E2E suites run against live PostgreSQL 16 and Redis 7 (start containers first with `docker compose up -d`) and are automatically executed on Node 22 in GitHub Actions CI ([`../.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
 
 | Suite | Tests | Coverage |
 | --- | --- | --- |
@@ -274,4 +274,13 @@ All 9 E2E suites run against live PostgreSQL 16 and Redis 7 (start containers fi
 
 An isolated, resource-capped Docker load-testing suite ([`docker-compose.loadtest.yml`](docker-compose.loadtest.yml) — `api` pinned to `1.0` CPU / `512 MB` RAM, `postgres` `2.0` CPU / `1 GB` RAM, `redis` `0.5` CPU / `256 MB` RAM) tests realistic multi-role traffic (`journey`), hot-seat drops (`stampede`), auth rotation (`auth`), and live Socket.IO `/seats` spectators (`realtime`) with configurable `VUS`/`USERS` and post-run SQL + deadlock verification (`loadtest/verify-invariants.mjs`).
 
-- **Verified 5-minute benchmark (`VUS=260 DURATION=5m ./loadtest/run.sh journey`):** **Passed all 9/9 k6 thresholds and 10/10 DB/deadlock invariants** — `65,960` requests (`217.9 req/s`), `7,443` completed journeys, `100%` checks (`127,744 / 127,744`), `0` `5xx`/failed requests, `2,871` holds created & released (`444` clean `409` conflicts, `859` idempotent replays with `0` mismatches), overall `p95 = 1,438ms`, seat map `p95 = 1,182ms`, hold create `p95 = 1,309ms`.
+Apples-to-apples 5-minute `journey` benchmarks (`DURATION=5m`, `THINK_TIME_SCALE=1`, zero application-logic changes, `100%` checks, `0` errors, `0` deadlocks, `10/10` SQL invariants PASS on every passing run):
+
+| Runtime (`1.0 CPU / 512 MB`) | Load (`5m`) | Throughput (Reqs / Journeys) | Overall `p50` / `p95` | Seat Map `p95` | Hold Create `p95` | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Node 22** (`node:22-alpine`) | `260 VUs` | `217.9 req/s` (`65,960` / `7,443`) | `499ms` / **`1,438ms`** | `1,182ms` | `1,309ms` | **PASS** — Node 22 ceiling (`275 VUs` breached at `1,598ms`) |
+| **Bun 1.5** (`oven/bun:1-slim`) | `260 VUs` | **`515.7 req/s`** (`155,632` / `17,596`) | `6.0ms` / **`65.9ms`** | `54.8ms` | `129.2ms` | **PASS** — **2.37× throughput, 22× lower p95** |
+| **Bun 1.5** (`oven/bun:1-slim`) | `800 VUs` | **`634.2 req/s`** (`192,674` / `21,474`) | `601ms` / **`1,492ms`** | `910ms` | `1,283ms` | **PASS** — **3.08× VUs, 2.91× RPS** (`700 VUs`: `640.4 req/s` / `1,178ms` p95; `850 VUs` 90s breached at `1,837ms`, `0` errors) |
+
+- **Sustained integrity under peak load (`800 VUs`, Bun 1.5):** `7,486` holds created & released, `4,424` clean `409` conflicts, `2,224` idempotent replays (`0` mismatches), `0` deadlocks, `10/10` SQL invariants PASS (at `260 VUs`: Bun `6,686` holds & `1,997` replays / `0` mismatches vs. Node `2,871` holds & `859` replays / `0` mismatches).
+- **Why Bun 1.5 won by ~3× on 1 vCPU:** Under a `1.0` CPU cap, Node 22 saturated CPU around `~218 req/s` on HTTP/Express, JSON serialization, Zod, and JS DB/Redis drivers, whereas Bun 1.5's native Zig `node:http` engine + JSC pushed `~634 req/s` before saturating. Production Docker uses `oven/bun:1-slim` (with `Stripe.webhooks.constructEventAsync`), while CI unit/E2E tests continue running on Node 22.

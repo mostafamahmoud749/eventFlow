@@ -26,7 +26,7 @@ For the full schema design, transaction invariants, and phase history, see [back
 
 | Layer | Technologies |
 | --- | --- |
-| **Backend** | Node.js 22, TypeScript 6 (strict ESM), NestJS 12, PostgreSQL 16, Prisma 7 (`@prisma/adapter-pg`, `partialIndexes`), Redis 7 (`ioredis`), BullMQ 6, Socket.IO 4 (`@socket.io/redis-adapter`), Stripe SDK, Zod v4, JWT, bcrypt, Helmet, `@nestjs/throttler`, `swagger-ui-express` (OpenAPI 3.1) |
+| **Backend** | Bun 1.5 (production Docker) & Node.js 22 (dev/CI), TypeScript 6 (strict ESM), NestJS 12, PostgreSQL 16, Prisma 7 (`@prisma/adapter-pg`, `partialIndexes`), Redis 7 (`ioredis`), BullMQ 6, Socket.IO 4 (`@socket.io/redis-adapter`), Stripe SDK, Zod v4, JWT, bcrypt, Helmet, `@nestjs/throttler`, `swagger-ui-express` (OpenAPI 3.1) |
 | **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Axios, Socket.IO Client, Stripe Elements (`@stripe/stripe-js`, `@stripe/react-stripe-js`), Lucide React |
 | **Testing, Tooling & CI** | Vitest, Supertest, Oxlint (type-aware), ESLint, Prettier, Docker (multi-stage `migrator` & `runner`), Docker Compose, GitHub Actions |
 
@@ -58,7 +58,7 @@ eventFlow/
 │   │   └── common/           # ZodValidationPipe, Redis throttler + HttpThrottlerGuard, shared DTOs
 │   ├── test/                 # 9 live PostgreSQL + Redis E2E suites (51 tests)
 │   ├── loadtest/             # Configurable k6 + Socket.IO load tests, fixture seeder & SQL invariant verifier
-│   ├── Dockerfile            # Multi-stage non-root Alpine build (migrator + runner with /health probe)
+│   ├── Dockerfile            # Multi-stage non-root oven/bun:1-slim build (migrator + runner with /health probe)
 │   ├── docker-compose.yml    # Local PostgreSQL 16 & Redis 7 (AOF + noeviction)
 │   ├── docker-compose.loadtest.yml # Resource-capped isolated load-testing stack (1 CPU / 512 MB API)
 │   ├── ARCHITECTURE.md       # Detailed schema, invariants, and phase checklist
@@ -133,10 +133,18 @@ npm run build     # Next.js production build
 ```
 
 - **GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` with two jobs:
-  - **Backend:** Spins up PostgreSQL 16 and Redis 7 service containers, runs `npm ci`, `npm run db:generate`, `npx prisma migrate deploy`, `npm run lint`, `npm run build`, `npm test`, and `npm run test:e2e`.
+  - **Backend (Node 22):** Spins up PostgreSQL 16 and Redis 7 service containers, runs `npm ci`, `npm run db:generate`, `npx prisma migrate deploy`, `npm run lint`, `npm run build`, `npm test`, and `npm run test:e2e`.
   - **Frontend:** Runs `npm ci`, `npm run lint`, and `npm run typecheck`.
-- **Docker:** Production multi-stage `migrator` and `runner` build/run commands are documented in [backend/README.md#docker-production-build](backend/README.md#docker-production-build).
-- **Load Testing ([`backend/loadtest/README.md`](backend/loadtest/README.md)):** Reproducible resource-capped Docker suite (`api`: `1.0` CPU / `512 MB` RAM) with configurable `VUS`/`USERS` across realistic multi-role journeys, hot-seat ticket-drop stampedes, auth rotation, and live Socket.IO `/seats` spectators plus post-run SQL & deadlock invariant verification. **Verified passing up to `260 VUs` sustained for 5 minutes** (`65,960` requests @ `217.9 req/s`, `100%` checks, `0` `5xx`/failed requests, `0` oversells/deadlocks, overall `p95 = 1,438ms`, seat map `p95 = 1,182ms`, hold create `p95 = 1,309ms`).
+- **Docker:** Production multi-stage `oven/bun:1-slim` (`migrator` and `runner`) build/run commands are documented in [backend/README.md#docker-production-build](backend/README.md#docker-production-build).
+- **Load Testing ([`backend/loadtest/README.md`](backend/loadtest/README.md)):** Reproducible resource-capped Docker suite (`api`: `1.0` CPU / `512 MB` RAM, `postgres`: `2.0` CPU / `1 GB` RAM, `redis`: `0.5` CPU / `256 MB` RAM) covering realistic multi-role journeys, hot-seat ticket-drop stampedes, auth rotation, and live Socket.IO `/seats` spectators with post-run SQL & deadlock verification. Switching the production container from `node:22-alpine` to `oven/bun:1-slim` achieved **3.08× max passing VUs** (`260 → 800 VUs`) and **2.91× sustained throughput** (`217.9 → 634.2 req/s`) with zero app-logic changes (`DURATION=5m`, `THINK_TIME_SCALE=1`, `100%` checks, `0` errors/deadlocks, `10/10` SQL invariants PASS):
+
+| Runtime (`1.0 CPU / 512 MB`) | Load (`5m`) | Throughput (Reqs / Journeys) | Overall `p50` / `p95` | Seat Map `p95` | Hold Create `p95` | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Node 22** (`node:22-alpine`) | `260 VUs` | `217.9 req/s` (`65,960` / `7,443`) | `499ms` / **`1,438ms`** | `1,182ms` | `1,309ms` | **PASS** (Node 22 max; `275 VUs` breached at `1,598ms`) |
+| **Bun 1.5** (`oven/bun:1-slim`) | `260 VUs` | **`515.7 req/s`** (`155,632` / `17,596`) | `6.0ms` / **`65.9ms`** | `54.8ms` | `129.2ms` | **PASS** (**2.37× RPS, 22× lower p95**) |
+| **Bun 1.5** (`oven/bun:1-slim`) | `800 VUs` | **`634.2 req/s`** (`192,674` / `21,474`) | `601ms` / **`1,492ms`** | `910ms` | `1,283ms` | **PASS** (**3.08× VUs, 2.91× RPS**; `700 VUs`: `640.4 req/s` / `1,178ms` p95; `850 VUs` 90s breached at `1,837ms`, `0` errors) |
+
+> **Why Bun 1.5 scales ~3× further on 1 vCPU:** Node 22 saturated CPU around `~218 req/s` across HTTP/Express, JSON serialization, Zod validation, and JS PostgreSQL/Redis drivers, whereas Bun 1.5's native Zig `node:http` engine + JSC pushed `~634 req/s` before saturating (`800 VUs` run: `7,486` holds created & released, `4,424` clean `409`s, `2,224` replays with `0` mismatches). Production containers run on `oven/bun:1-slim` (using `Stripe.webhooks.constructEventAsync` for cross-runtime compatibility) while CI unit and E2E tests continue running on Node 22.
 
 ---
 
@@ -149,4 +157,4 @@ npm run build     # Next.js production build
 - [x] **Phase 5 — Concurrency-Safe Holds & Expiry:** `POST/GET/DELETE /holds` with sorted `ORDER BY id ASC FOR UPDATE`, `Event FOR SHARE`, advisory-lock quotas, transactional `IdempotencyService`, and Redis 7 + BullMQ v6 delayed TTL expiry worker with a 60-second safety-net sweeper.
 - [x] **Phase 6 — Checkout & Bookings (Stripe):** `POST /bookings/:id/payment-intent`, Stripe `PaymentElement` checkout UI, HMAC-verified `POST /webhooks/stripe` with atomic QR ticket issuance and late-payment auto-refunds, `Payment_bookingId_success_key` partial unique index, and attendee/organizer bookings & tickets APIs.
 - [x] **Phase 7 — Real-Time Seat Updates:** Socket.IO `/seats` namespace with `RedisIoAdapter` pub/sub scaling, post-commit `seats:updated` broadcasts across all 4 seat lifecycle transitions, and frontend `useEventSeatsSocket` integration with live patching and reconnect resync.
-- [x] **Phase 8 — Verification & Portfolio Polish:** High-contention concurrency/deadlock/idempotency/expiry-race E2E tests, live Auth/RBAC & Events E2E suites, `GET /health` Postgres+Redis probe, distributed Redis rate limiting, OpenAPI 3.1 / Swagger UI generated from Zod v4 schemas, multi-stage non-root `Dockerfile`, GitHub Actions CI, and full documentation overhaul.
+- [x] **Phase 8 — Verification & Portfolio Polish:** High-contention concurrency/deadlock/idempotency/expiry-race E2E tests, live Auth/RBAC & Events E2E suites, `GET /health` Postgres+Redis probe, distributed Redis rate limiting, OpenAPI 3.1 / Swagger UI generated from Zod v4 schemas, multi-stage non-root `oven/bun:1-slim` `Dockerfile` (verified up to `800 VUs` / `634.2 req/s` on `1.0 CPU / 512 MB`), GitHub Actions CI (Node 22), and full documentation overhaul.
