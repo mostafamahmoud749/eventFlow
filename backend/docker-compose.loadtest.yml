@@ -1,0 +1,115 @@
+name: eventflow-loadtest
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: eventflow-lt-postgres
+    cpus: 2.0
+    mem_limit: 1g
+    ports:
+      - '5433:5432'
+    environment:
+      POSTGRES_USER: eventflow_loadtest
+      POSTGRES_PASSWORD: eventflow_loadtest
+      POSTGRES_DB: eventflow_loadtest
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - log_error_verbosity=verbose
+    volumes:
+      - lt_pgdata:/var/lib/postgresql/data
+    networks:
+      - loadtest
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U eventflow_loadtest -d eventflow_loadtest']
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    container_name: eventflow-lt-redis
+    cpus: 0.5
+    mem_limit: 256m
+    ports:
+      - '6380:6379'
+    command:
+      ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - lt_redisdata:/data
+    networks:
+      - loadtest
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  migrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: migrator
+    container_name: eventflow-lt-migrator
+    restart: 'no'
+    environment:
+      DATABASE_URL: postgresql://eventflow_loadtest:eventflow_loadtest@postgres:5432/eventflow_loadtest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - loadtest
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    container_name: eventflow-lt-api
+    cpus: 1.0
+    mem_limit: 512m
+    ports:
+      - '3002:3001'
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://eventflow_loadtest:eventflow_loadtest@postgres:5432/eventflow_loadtest
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${LOADTEST_JWT_SECRET:-eventflow-loadtest-jwt-secret-key-0123456789}
+      STRIPE_SECRET_KEY: sk_test_loadtest_000000000000000000000000
+      STRIPE_WEBHOOK_SECRET: whsec_loadtest_000000000000000000000000
+      CORS_ORIGIN: http://localhost:3000
+      HOLD_TTL_SECONDS: ${LOADTEST_HOLD_TTL_SECONDS:-600}
+      HOLD_SWEEP_INTERVAL_SECONDS: 60
+      SWAGGER_ENABLED: 'false'
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - loadtest
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      start_period: 5s
+      retries: 20
+
+networks:
+  loadtest:
+    name: eventflow-loadtest-net
+
+volumes:
+  lt_pgdata:
+  lt_redisdata:

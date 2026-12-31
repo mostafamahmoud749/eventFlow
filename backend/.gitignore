@@ -15,3 +15,7 @@ src/generated/
 
 # Logs
 *.log
+
+# Load test generated files
+loadtest/.fixtures.json
+loadtest/results/
