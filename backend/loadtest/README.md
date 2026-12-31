@@ -13,6 +13,23 @@ Defined in [`docker-compose.loadtest.yml`](../docker-compose.loadtest.yml) (isol
 | `redis` | `redis:7-alpine` | `0.5` CPU | `256 MB` | `6380 -> 6379` | `--appendonly yes --maxmemory-policy noeviction` |
 | `migrator` | `./Dockerfile` (`migrator`) | — | — | — | Runs `prisma migrate deploy` before `api` starts |
 
+## Verified Single-Node Benchmark (`journey`)
+
+Measured locally against the resource-capped Docker stack above (`api`: `1.0` CPU / `512 MB` RAM, `postgres`: `2.0` CPU / `1 GB` RAM, `redis`: `0.5` CPU / `256 MB` RAM) with `VUS=260 DURATION=5m ./loadtest/run.sh journey`:
+
+| Metric | Observed Result (`260 VUs`, 5 min) | Threshold |
+| --- | --- | --- |
+| **Total Requests / Throughput** | `65,960` requests (**`217.9 req/s`**) across `7,443` journeys | — |
+| **Checks Passed** | **`127,744 / 127,744` (`100.00%`)** | `> 99%` |
+| **HTTP `5xx` / Failed / Transport / `429`** | **`0`** / **`0.00%`** / **`0`** / **`0`** | `0` / `< 1%` |
+| **Seat Holds & Idempotency** | `2,871` created & released, `444` clean `409` conflicts, `859` replays (**`0` mismatches**) | `0` mismatches |
+| **Overall Latency (`http_req_duration`)** | `p50 = 499ms` \| **`p95 = 1,438ms`** | `p95 < 1,500ms` |
+| **Seat Map (`GET /events/:id/seats`)** | `p50 = 557ms` \| **`p95 = 1,182ms`** | `p95 < 1,500ms` |
+| **Hold Creation (`POST /holds`)** | `p50 = 725ms` \| **`p95 = 1,309ms`** | `p95 < 2,000ms` |
+| **Post-Run SQL & Deadlock Invariants** | **10/10 PASS** (`0` oversells, `0` quota leaks, `0` `40P01` deadlocks) | All pass |
+
+> **Methodology note:** Local Docker bridge networking has ~0.2ms API ↔ Postgres/Redis RTT, so these numbers represent single-container compute/locking capacity under constrained CPU/RAM; over remote cloud DB RTT (5–15ms), expect higher lock hold times and lower single-node RPS.
+
 ## Quick Start (Run From `backend/`)
 
 All commands below are run from the `backend/` directory using `./loadtest/run.sh`:

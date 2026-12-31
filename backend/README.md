@@ -269,3 +269,9 @@ All 9 E2E suites run against live PostgreSQL 16 and Redis 7 (start containers fi
 | `test/holds.e2e-spec.ts` | 6 | Short-TTL BullMQ auto-expiry, parallel hold contention, idempotency replay & `422` mismatch, `DELETE /holds/:id`, `sweepOverdueHolds` recovery, advisory-lock quota |
 | `test/realtime.e2e-spec.ts` | 6 | Live Socket.IO `/seats` + Redis adapter, room join/leave guards, Event A/B room isolation & switching, public-only payload hygiene, post-commit broadcasts across all 4 transitions |
 | `test/throttler.e2e-spec.ts` | 2 | Redis fixed-window throttling (`429` + `Retry-After` + `X-RateLimit-*` headers) and `GET /health` + `POST /webhooks/stripe` exemptions |
+
+### Constrained Load Testing ([`loadtest/README.md`](loadtest/README.md))
+
+An isolated, resource-capped Docker load-testing suite ([`docker-compose.loadtest.yml`](docker-compose.loadtest.yml) — `api` pinned to `1.0` CPU / `512 MB` RAM, `postgres` `2.0` CPU / `1 GB` RAM, `redis` `0.5` CPU / `256 MB` RAM) tests realistic multi-role traffic (`journey`), hot-seat drops (`stampede`), auth rotation (`auth`), and live Socket.IO `/seats` spectators (`realtime`) with configurable `VUS`/`USERS` and post-run SQL + deadlock verification (`loadtest/verify-invariants.mjs`).
+
+- **Verified 5-minute benchmark (`VUS=260 DURATION=5m ./loadtest/run.sh journey`):** **Passed all 9/9 k6 thresholds and 10/10 DB/deadlock invariants** — `65,960` requests (`217.9 req/s`), `7,443` completed journeys, `100%` checks (`127,744 / 127,744`), `0` `5xx`/failed requests, `2,871` holds created & released (`444` clean `409` conflicts, `859` idempotent replays with `0` mismatches), overall `p95 = 1,438ms`, seat map `p95 = 1,182ms`, hold create `p95 = 1,309ms`.

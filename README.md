@@ -57,8 +57,10 @@ eventFlow/
 │   │   ├── config/           # Zod-validated environment config
 │   │   └── common/           # ZodValidationPipe, Redis throttler + HttpThrottlerGuard, shared DTOs
 │   ├── test/                 # 9 live PostgreSQL + Redis E2E suites (51 tests)
+│   ├── loadtest/             # Configurable k6 + Socket.IO load tests, fixture seeder & SQL invariant verifier
 │   ├── Dockerfile            # Multi-stage non-root Alpine build (migrator + runner with /health probe)
 │   ├── docker-compose.yml    # Local PostgreSQL 16 & Redis 7 (AOF + noeviction)
+│   ├── docker-compose.loadtest.yml # Resource-capped isolated load-testing stack (1 CPU / 512 MB API)
 │   ├── ARCHITECTURE.md       # Detailed schema, invariants, and phase checklist
 │   └── README.md             # Backend setup, full API/Socket.IO reference, Docker & testing guide
 └── frontend/                 # Next.js 15 web client
@@ -134,6 +136,7 @@ npm run build     # Next.js production build
   - **Backend:** Spins up PostgreSQL 16 and Redis 7 service containers, runs `npm ci`, `npm run db:generate`, `npx prisma migrate deploy`, `npm run lint`, `npm run build`, `npm test`, and `npm run test:e2e`.
   - **Frontend:** Runs `npm ci`, `npm run lint`, and `npm run typecheck`.
 - **Docker:** Production multi-stage `migrator` and `runner` build/run commands are documented in [backend/README.md#docker-production-build](backend/README.md#docker-production-build).
+- **Load Testing ([`backend/loadtest/README.md`](backend/loadtest/README.md)):** Reproducible resource-capped Docker suite (`api`: `1.0` CPU / `512 MB` RAM) with configurable `VUS`/`USERS` across realistic multi-role journeys, hot-seat ticket-drop stampedes, auth rotation, and live Socket.IO `/seats` spectators plus post-run SQL & deadlock invariant verification. **Verified passing up to `260 VUs` sustained for 5 minutes** (`65,960` requests @ `217.9 req/s`, `100%` checks, `0` `5xx`/failed requests, `0` oversells/deadlocks, overall `p95 = 1,438ms`, seat map `p95 = 1,182ms`, hold create `p95 = 1,309ms`).
 
 ---
 
