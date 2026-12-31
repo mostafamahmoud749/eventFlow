@@ -34,7 +34,10 @@ export class StripeWebhookController {
       throw new BadRequestException('Missing raw request body');
     }
 
-    const event = this.paymentService.verifyWebhook(req.rawBody, signature);
+    const event = await this.paymentService.verifyWebhook(
+      req.rawBody,
+      signature,
+    );
 
     switch (event.type) {
       case 'payment_intent.succeeded': {

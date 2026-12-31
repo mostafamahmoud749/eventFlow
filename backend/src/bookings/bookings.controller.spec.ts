@@ -68,7 +68,7 @@ describe('BookingsController & StripeWebhookController', () => {
   it('dispatches verified payment_intent.succeeded and payment_intent.payment_failed events', async () => {
     const req = { rawBody: Buffer.from('{}') } as RawBodyRequest<Request>;
 
-    paymentService.verifyWebhook.mockReturnValueOnce({
+    paymentService.verifyWebhook.mockResolvedValueOnce({
       type: 'payment_intent.succeeded',
       data: {
         object: {
@@ -86,7 +86,7 @@ describe('BookingsController & StripeWebhookController', () => {
       'booking-1',
     );
 
-    paymentService.verifyWebhook.mockReturnValueOnce({
+    paymentService.verifyWebhook.mockResolvedValueOnce({
       type: 'payment_intent.payment_failed',
       data: {
         object: {

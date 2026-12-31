@@ -106,7 +106,10 @@ export class PaymentService {
     }
   }
 
-  verifyWebhook(rawBody: Buffer, signature: string): Stripe.Event {
+  async verifyWebhook(
+    rawBody: Buffer,
+    signature: string,
+  ): Promise<Stripe.Event> {
     if (!this.webhookSecret) {
       throw new ServiceUnavailableException(
         'Stripe webhook secret is not configured. Set STRIPE_WEBHOOK_SECRET in backend/.env',
@@ -114,7 +117,7 @@ export class PaymentService {
     }
 
     try {
-      return Stripe.webhooks.constructEvent(
+      return await Stripe.webhooks.constructEventAsync(
         rawBody,
         signature,
         this.webhookSecret,

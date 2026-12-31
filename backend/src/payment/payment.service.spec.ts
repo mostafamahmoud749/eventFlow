@@ -54,9 +54,9 @@ describe('PaymentService', () => {
     it('throws 503 when STRIPE_WEBHOOK_SECRET is not configured', async () => {
       const service = await buildService({});
 
-      expect(() =>
+      await expect(
         service.verifyWebhook(Buffer.from('{}'), 't=1,v1=sig'),
-      ).toThrow(ServiceUnavailableException);
+      ).rejects.toThrow(ServiceUnavailableException);
     });
   });
 
@@ -84,7 +84,10 @@ describe('PaymentService', () => {
         secret: WEBHOOK_SECRET,
       });
 
-      const event = service.verifyWebhook(Buffer.from(payload), signature);
+      const event = await service.verifyWebhook(
+        Buffer.from(payload),
+        signature,
+      );
 
       expect(event.id).toBe('evt_test_1');
       expect(event.type).toBe('payment_intent.succeeded');
@@ -101,13 +104,13 @@ describe('PaymentService', () => {
         secret: WEBHOOK_SECRET,
       });
 
-      expect(() =>
+      await expect(
         service.verifyWebhook(Buffer.from(`${payload} `), signature),
-      ).toThrow(BadRequestException);
+      ).rejects.toThrow(BadRequestException);
 
-      expect(() =>
+      await expect(
         service.verifyWebhook(Buffer.from(payload), 't=1,v1=bad_sig'),
-      ).toThrow(BadRequestException);
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });
