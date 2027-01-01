@@ -24,6 +24,7 @@ import { IdempotencyModule } from './idempotency/idempotency.module.js';
 import { PaymentModule } from './payment/payment.module.js';
 import { BookingsModule } from './bookings/bookings.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
+import { TicketsModule } from './tickets/tickets.module.js';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { RealtimeModule } from './realtime/realtime.module.js';
     PaymentModule,
     BookingsModule,
     RealtimeModule,
+    TicketsModule,
   ],
   controllers: [AppController],
   providers: [
