@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TicketsController } from './tickets.controller.js';
 import { TicketsService } from './tickets.service.js';
@@ -8,7 +9,15 @@ describe('TicketsController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [TicketsController],
-      providers: [TicketsService],
+      providers: [
+        TicketsService,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: () => 'test-ticket-signing-secret-at-least-32-characters',
+          },
+        },
+      ],
     }).compile();
 
     controller = module.get<TicketsController>(TicketsController);
