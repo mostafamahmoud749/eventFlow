@@ -67,7 +67,7 @@ export default function Header() {
                 onClick={() => setProfileOpen(!profileOpen)}
                 aria-label="Open profile menu"
                 aria-expanded={profileOpen}
-                className="flex min-h-11 items-center gap-2"
+                className="hover:bg-mint hover:text-brand flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 transition-colors"
               >
                 <span className="bg-mint text-brand flex size-10 items-center justify-center rounded-full text-sm font-semibold">
                   {getInitials(user.name)}
@@ -92,14 +92,14 @@ export default function Header() {
                         onClick={closeMenus}
                         key={href}
                         href={href}
-                        className="hover:bg-mint flex items-center gap-3 rounded-lg p-3 text-sm"
+                        className="hover:bg-mint hover:text-brand flex items-center gap-3 rounded-lg p-3 text-sm transition-colors"
                       >
                         <Icon className="size-4" />
                         {label}
                       </Link>
                     ))}
                     <button
-                      className="hover:bg-mint flex w-full items-center gap-3 rounded-lg p-3 text-sm"
+                      className="hover:bg-mint hover:text-brand flex w-full items-center gap-3 rounded-lg p-3 text-sm transition-colors"
                       onClick={() => {
                         void handleSignOut();
                       }}
@@ -122,7 +122,7 @@ export default function Header() {
             </div>
           )}
           <button
-            className="hover:bg-mint flex size-11 items-center justify-center rounded-lg lg:hidden"
+            className="hover:bg-mint hover:text-brand flex size-11 items-center justify-center rounded-lg transition-colors lg:hidden"
             aria-label={open ? 'Close navigation' : 'Open navigation'}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
@@ -141,7 +141,7 @@ export default function Header() {
               onClick={closeMenus}
               key={link.href}
               href={link.href}
-              className="hover:bg-mint block rounded-lg p-3 font-medium"
+              className="hover:bg-mint hover:text-brand block rounded-lg p-3 font-medium transition-colors"
             >
               {link.label}
             </Link>
@@ -149,7 +149,7 @@ export default function Header() {
           <Link
             onClick={closeMenus}
             href="/profile"
-            className="hover:bg-mint block rounded-lg p-3 font-medium"
+            className="hover:bg-mint hover:text-brand block rounded-lg p-3 font-medium transition-colors"
           >
             My profile
           </Link>
@@ -158,7 +158,7 @@ export default function Header() {
               onClick={() => {
                 void handleSignOut();
               }}
-              className="hover:bg-mint flex w-full items-center gap-2 rounded-lg p-3 text-left font-medium"
+              className="hover:bg-mint hover:text-brand flex w-full items-center gap-2 rounded-lg p-3 text-left font-medium transition-colors"
             >
               <LogOut className="size-4" />
               Sign out

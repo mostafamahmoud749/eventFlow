@@ -137,7 +137,7 @@ export default function AuthForm({ register = false }: AuthFormProps) {
               ].map(({ value, label, icon: Icon }) => (
                 <label
                   key={value}
-                  className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-xs font-semibold ${role === value ? 'border-brand bg-mint text-brand' : 'border-line'}`}
+                  className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-xs font-semibold transition-colors ${role === value ? 'border-brand bg-mint text-brand' : 'border-line hover:border-brand hover:text-brand'}`}
                 >
                   <input
                     type="radio"
@@ -212,7 +212,7 @@ export default function AuthForm({ register = false }: AuthFormProps) {
             aria-label={showPassword ? 'Hide password' : 'Show password'}
             onClick={() => setShowPassword(!showPassword)}
             disabled={isSubmitting}
-            className="text-muted absolute top-8 right-2 flex size-10 items-center justify-center"
+            className="text-muted hover:text-brand hover:bg-mint/60 absolute top-8 right-2 flex size-10 items-center justify-center rounded-md transition-colors disabled:opacity-45"
           >
             {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
           </button>
@@ -248,7 +248,7 @@ export default function AuthForm({ register = false }: AuthFormProps) {
         {register ? 'Already part of the good times?' : 'New to EventFlow?'}{' '}
         <Link
           href={`${register ? '/login' : '/register'}${next ? `?next=${encodeURIComponent(safeNext)}` : ''}`}
-          className="text-brand font-semibold underline-offset-4 hover:underline"
+          className="text-brand hover:text-brand-hover font-semibold underline-offset-4 transition-colors hover:underline"
         >
           {register ? 'Log in' : 'Create an account'}
         </Link>

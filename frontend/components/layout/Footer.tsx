@@ -22,17 +22,20 @@ export default function Footer() {
           </div>
           <div>
             <h3 className="mb-4 text-sm">Discover</h3>
-            <Link className="text-muted hover:text-brand mb-3 block text-sm" href="/events">
+            <Link
+              className="text-muted hover:text-brand mb-3 block text-sm transition-colors"
+              href="/events"
+            >
               Explore events
             </Link>
             <Link
-              className="text-muted hover:text-brand mb-3 block text-sm"
+              className="text-muted hover:text-brand mb-3 block text-sm transition-colors"
               href="/events?category=Music"
             >
               Live music
             </Link>
             <Link
-              className="text-muted hover:text-brand block text-sm"
+              className="text-muted hover:text-brand block text-sm transition-colors"
               href="/events?category=Workshops"
             >
               Try something new
@@ -41,26 +44,32 @@ export default function Footer() {
           <div>
             <h3 className="mb-4 text-sm">Bring people together</h3>
             <Link
-              className="text-muted hover:text-brand mb-3 block text-sm"
+              className="text-muted hover:text-brand mb-3 block text-sm transition-colors"
               href="/dashboard/events/new"
             >
               Create an event <ArrowUpRight className="inline size-3" />
             </Link>
-            <Link className="text-muted hover:text-brand block text-sm" href="/dashboard">
+            <Link
+              className="text-muted hover:text-brand block text-sm transition-colors"
+              href="/dashboard"
+            >
               Organizer workspace
             </Link>
           </div>
           <div>
             <h3 className="mb-4 text-sm">Your EventFlow</h3>
-            <Link className="text-muted hover:text-brand mb-3 block text-sm" href="/tickets">
+            <Link
+              className="text-muted hover:text-brand mb-3 block text-sm transition-colors"
+              href="/tickets"
+            >
               My tickets
             </Link>
-            <Link className="text-muted hover:text-brand mb-3 block text-sm" href="/profile">
+            <Link
+              className="text-muted hover:text-brand block text-sm transition-colors"
+              href="/profile"
+            >
               My profile
             </Link>
-            <span className="bg-mint text-brand rounded-full px-3 py-1 text-xs font-medium">
-              Frontend demo
-            </span>
           </div>
         </div>
         <div className="border-line text-muted flex flex-col justify-between gap-3 border-t py-6 text-xs sm:flex-row">

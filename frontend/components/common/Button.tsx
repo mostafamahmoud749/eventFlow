@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef } from 'react';
 
 type ButtonProps = ComponentPropsWithoutRef<'button'> & {
-  variant?: 'primary' | 'secondary' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
 };
 
 export default function Button({
@@ -12,9 +12,12 @@ export default function Button({
   ...props
 }: ButtonProps) {
   const styles = {
-    primary: 'bg-brand text-white hover:bg-brand-hover',
-    secondary: 'border border-line bg-white hover:border-brand hover:text-brand',
-    ghost: 'text-muted hover:bg-mint hover:text-brand',
+    primary: 'bg-brand text-white enabled:hover:bg-brand-hover',
+    secondary:
+      'border border-line bg-white enabled:hover:border-brand enabled:hover:text-brand',
+    ghost: 'text-muted enabled:hover:bg-mint enabled:hover:text-brand',
+    danger:
+      'border border-danger/40 bg-white text-danger enabled:hover:border-danger enabled:hover:bg-danger/5',
   };
   return (
     <button
