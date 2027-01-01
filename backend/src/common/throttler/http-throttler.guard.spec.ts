@@ -1,9 +1,6 @@
 import type { ExecutionContext } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
-import {
-  ThrottlerModule,
-  type ThrottlerStorage,
-} from '@nestjs/throttler';
+import { ThrottlerModule, type ThrottlerStorage } from '@nestjs/throttler';
 import { HttpThrottlerGuard } from './http-throttler.guard.js';
 
 function createContext(

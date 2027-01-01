@@ -28,7 +28,8 @@ describe('validateEnv', () => {
       NODE_ENV: 'production',
       STRIPE_SECRET_KEY: 'sk_test_1234567890',
       STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
-      TICKET_SIGNING_SECRET: 'ticket-signing-secret-at-least-32-characters-long',
+      TICKET_SIGNING_SECRET:
+        'ticket-signing-secret-at-least-32-characters-long',
     });
 
     expect(parsed.STRIPE_SECRET_KEY).toBe('sk_test_1234567890');
