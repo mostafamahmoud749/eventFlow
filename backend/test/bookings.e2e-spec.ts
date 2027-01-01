@@ -24,6 +24,7 @@ import {
 } from '../src/holds/holds.constants.js';
 import { PaymentService } from '../src/payment/payment.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { TicketsService } from '../src/tickets/tickets.service.js';
 
 type HoldBody = {
   id: string;
@@ -395,7 +396,14 @@ describe('Bookings & Stripe Webhooks (e2e)', () => {
     expect(booking.seats).toHaveLength(2);
     expect(booking.seats.every((s) => s.status === 'BOOKED')).toBe(true);
     expect(booking.tickets).toHaveLength(2);
-    expect(booking.tickets.every((t) => t.qrCode.startsWith('EF-'))).toBe(true);
+    const ticketsService = app.get(TicketsService);
+    expect(
+      booking.tickets.every(
+        (t) =>
+          /^ef1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/.test(t.qrCode) &&
+          ticketsService.verifyQrCode(eventId, t.qrCode),
+      ),
+    ).toBe(true);
     expect(booking.payment?.status).toBe('SUCCESS');
 
     // Unrelated attendee cannot read another user's booking
@@ -517,7 +525,11 @@ describe('Bookings & Stripe Webhooks (e2e)', () => {
       include: { bookingSeats: { include: { ticket: true } } },
     });
     expect(confirmed.status).toBe('CONFIRMED');
-    expect(confirmed.bookingSeats[0]!.ticket?.qrCode).toMatch(/^EF-/);
+    const retryQrCode = confirmed.bookingSeats[0]!.ticket?.qrCode ?? '';
+    expect(retryQrCode).toMatch(/^ef1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/);
+    expect(app.get(TicketsService).verifyQrCode(eventId, retryQrCode)).toBe(
+      true,
+    );
   });
 
   it('auto-refunds via Stripe if payment_intent.succeeded arrives after hold was released', async () => {

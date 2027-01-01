@@ -7,10 +7,12 @@ import { RealtimeModule } from '../realtime/realtime.module.js';
 import { BookingsService } from './bookings.service.js';
 import { BookingsController } from './bookings.controller.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
+import { TicketsModule } from '../tickets/tickets.module.js';
 
 @Module({
   imports: [
     IdempotencyModule,
+    TicketsModule,
     PaymentModule,
     RealtimeModule,
     BullModule.registerQueue({ name: HOLD_EXPIRY_QUEUE }),

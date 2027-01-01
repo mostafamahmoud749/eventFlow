@@ -9,6 +9,7 @@ import { IdempotencyService } from '../idempotency/idempotency.service.js';
 import { PaymentService } from '../payment/payment.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { TicketsService } from '../tickets/tickets.service.js';
 import { BookingsService } from './bookings.service.js';
 
 function createMocks() {
@@ -65,6 +66,15 @@ function createMocks() {
     emitSeatsUpdated: vi.fn(),
   };
 
+  let qrCounter = 0;
+  const ticketsService = {
+    generateQrCode: vi.fn((_eventId: string) => {
+      qrCounter += 1;
+      const suffix = String(qrCounter).padStart(2, '0');
+      return `ef1.mockcode1234567890${suffix}.mocksig123456789012${suffix}`;
+    }),
+  };
+
   const holdExpiryQueue = {
     remove: vi.fn().mockResolvedValue(1),
   };
@@ -75,6 +85,7 @@ function createMocks() {
     idempotencyService,
     paymentService,
     realtimeService,
+    ticketsService,
     holdExpiryQueue,
   };
 }
@@ -105,6 +116,7 @@ describe('BookingsService', () => {
         { provide: IdempotencyService, useValue: mocks.idempotencyService },
         { provide: PaymentService, useValue: mocks.paymentService },
         { provide: RealtimeService, useValue: mocks.realtimeService },
+        { provide: TicketsService, useValue: mocks.ticketsService },
         {
           provide: getQueueToken(HOLD_EXPIRY_QUEUE),
           useValue: mocks.holdExpiryQueue,
@@ -340,7 +352,29 @@ describe('BookingsService', () => {
         },
         data: { status: 'BOOKED' },
       });
-      expect(mocks.tx.ticket.createMany).toHaveBeenCalledTimes(1);
+      expect(mocks.ticketsService.generateQrCode).toHaveBeenCalledTimes(2);
+      expect(mocks.ticketsService.generateQrCode).toHaveBeenNthCalledWith(
+        1,
+        'event-1',
+      );
+      expect(mocks.ticketsService.generateQrCode).toHaveBeenNthCalledWith(
+        2,
+        'event-1',
+      );
+      expect(mocks.tx.ticket.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            bookingSeatId: 'bs-1',
+            qrCode: 'ef1.mockcode123456789001.mocksig12345678901201',
+            status: 'VALID',
+          },
+          {
+            bookingSeatId: 'bs-2',
+            qrCode: 'ef1.mockcode123456789002.mocksig12345678901202',
+            status: 'VALID',
+          },
+        ],
+      });
       expect(mocks.tx.bookingEvent.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadGatewayException,
@@ -29,6 +28,7 @@ import type { CreatePaymentIntentDto } from './dto/create-payment-intent.dto.js'
 import type { OrganizerBookingQueryDto } from './dto/organizer-booking-query.dto.js';
 import type { HoldRow, SavedPayment } from './types/hold-row.js';
 import type { PaymentSucceededOutcome } from './types/payment-succeeded-outcome.js';
+import { TicketsService } from '../tickets/tickets.service.js';
 
 const BOOKING_INCLUDE = {
   event: {
@@ -98,6 +98,7 @@ export class BookingsService {
     private readonly idempotencyService: IdempotencyService,
     private readonly paymentService: PaymentService,
     private readonly realtimeService: RealtimeService,
+    private readonly ticketsService: TicketsService,
     @InjectQueue(HOLD_EXPIRY_QUEUE)
     private readonly holdExpiryQueue: Queue<HoldQueueJobData>,
   ) {}
@@ -616,7 +617,7 @@ export class BookingsService {
         await tx.ticket.createMany({
           data: bookingSeats.map((bs) => ({
             bookingSeatId: bs.id,
-            qrCode: `EF-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`,
+            qrCode: this.ticketsService.generateQrCode(booking.eventId),
             status: 'VALID',
           })),
         });

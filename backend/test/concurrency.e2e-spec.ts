@@ -830,7 +830,9 @@ describe('Concurrency, Idempotency Races & Expiry-vs-Checkout (e2e)', () => {
           booking.bookingSeats.every(
             (bs) =>
               bs.ticket !== null &&
-              bs.ticket.qrCode.startsWith('EF-') &&
+              /^ef1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/.test(
+                bs.ticket.qrCode,
+              ) &&
               bs.ticket.status === 'VALID',
           ),
         ).toBe(true);
