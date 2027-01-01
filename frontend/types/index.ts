@@ -255,6 +255,30 @@ export type OrganizerBookingQueryParams = {
   limit?: number;
 };
 
+export type CheckInTicketRequest = {
+  qrCode: string;
+};
+
+export type CheckInTicketResponse = {
+  ticketId: string;
+  status: 'USED';
+  checkedInAt: string;
+  bookingId: string;
+  attendeeName: string;
+  attendeeEmail: string;
+  seatId: string;
+  seatLabel: string;
+  tier: string;
+};
+
+export type EventCheckInStats = {
+  eventId: string;
+  totalIssued: number;
+  checkedIn: number;
+  remaining: number;
+  cancelled: number;
+};
+
 // Local demo profile shape (Profile preferences remain local until profile API)
 export type User = { name: string; email: string; city: string; notifications: boolean };
 

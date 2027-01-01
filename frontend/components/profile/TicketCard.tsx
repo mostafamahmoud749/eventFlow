@@ -2,11 +2,13 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { CalendarDays, ChevronDown, Download, MapPin, QrCode, Ticket } from 'lucide-react';
-import type { Booking, HoldStatus } from '@/types';
+import { CalendarDays, ChevronDown, Download, MapPin, Ticket } from 'lucide-react';
+import type { Booking, HoldStatus, TicketStatus } from '@/types';
 import Button from '@/components/common/Button';
+import QrCodeSvg from '@/components/common/QrCodeSvg';
 import { getEventCoverImage } from '@/lib/events';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
+import { downloadTicketPassPng } from '@/lib/ticket-pass';
 
 type TicketCardProps = {
   booking: Booking;
@@ -20,6 +22,12 @@ const STATUS_BADGE: Record<HoldStatus, { label: string; className: string }> = {
   EXPIRED: { label: 'Expired', className: 'bg-line/60 text-muted' },
 };
 
+const TICKET_STATUS_BADGE: Record<TicketStatus, string> = {
+  VALID: 'bg-mint text-brand',
+  USED: 'bg-line/60 text-muted',
+  CANCELLED: 'bg-danger/10 text-danger',
+};
+
 export default function TicketCard({ booking, expanded = false }: TicketCardProps) {
   const [open, setOpen] = useState(expanded);
   const { event } = booking;
@@ -30,15 +38,12 @@ export default function TicketCard({ booking, expanded = false }: TicketCardProp
     : 'Venue TBA';
 
   function downloadTicket() {
-    const ticketLines =
-      booking.tickets.length > 0
-        ? booking.tickets
-            .map(
-              (ticket) =>
-                `- Seat ${ticket.seatLabel} (${ticket.tier}) | QR: ${ticket.qrCode} | ${ticket.status}`,
-            )
-            .join('\n')
-        : booking.seats.map((seat) => `- Seat ${seat.label} (${seat.tier})`).join('\n');
+    if (booking.tickets.length > 0) {
+      downloadTicketPassPng(booking);
+      return;
+    }
+
+    const seatLines = booking.seats.map((seat) => `- Seat ${seat.label} (${seat.tier})`).join('\n');
 
     const text = [
       'EVENTFLOW — ADMISSION PASS',
@@ -53,8 +58,8 @@ export default function TicketCard({ booking, expanded = false }: TicketCardProp
       `Booking ID: ${booking.id}`,
       `Total Paid: ${formatPrice(booking.totalPrice)}`,
       '',
-      'Tickets:',
-      ticketLines,
+      'Seats:',
+      seatLines,
       '',
     ].join('\n');
 
@@ -135,18 +140,42 @@ export default function TicketCard({ booking, expanded = false }: TicketCardProp
                       key={ticket.id}
                       className="border-brand/15 flex items-center justify-between gap-3 rounded-lg border bg-white px-3 py-2.5 text-xs"
                     >
-                      <div>
-                        <span className="text-brand font-semibold">
-                          {ticket.tier} · {ticket.seatLabel}
-                        </span>
-                        <p className="text-muted mt-0.5 flex items-center gap-1 font-mono text-[11px]">
-                          <QrCode className="size-3 shrink-0" />
-                          {ticket.qrCode}
-                        </p>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <QrCodeSvg
+                          value={ticket.qrCode}
+                          size={96}
+                          className="border-line shrink-0 rounded border bg-white p-1"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-brand font-semibold">
+                            {ticket.tier} · {ticket.seatLabel}
+                          </span>
+                          <p className="text-muted mt-0.5 truncate font-mono text-[11px]">
+                            {ticket.qrCode}
+                          </p>
+                          {ticket.checkedInAt && (
+                            <p className="text-muted mt-0.5 text-[11px]">
+                              Checked in {formatTime(ticket.checkedInAt)}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                      <span className="bg-mint text-brand rounded-full px-2 py-0.5 text-[11px] font-medium">
-                        {ticket.status}
-                      </span>
+                      <div className="flex shrink-0 flex-col items-end gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${TICKET_STATUS_BADGE[ticket.status]}`}
+                        >
+                          {ticket.status}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => downloadTicketPassPng(booking, ticket)}
+                          aria-label={`Download ticket for seat ${ticket.seatLabel}`}
+                          className="border-line text-muted hover:text-brand inline-flex items-center gap-1 rounded border bg-white px-2 py-1 text-[11px] font-medium"
+                        >
+                          <Download className="size-3" />
+                          PNG
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>

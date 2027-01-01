@@ -28,6 +28,7 @@ import { getEventSeatsApi } from '@/lib/api/seats';
 import { parseApiError } from '@/lib/api/auth';
 import Button from '@/components/common/Button';
 import EmptyState from '@/components/common/EmptyState';
+import EventCheckIn from '@/components/dashboard/EventCheckIn';
 import Reservations from '@/components/dashboard/Reservations';
 import SeatGrid from '@/components/seats/SeatGrid';
 import { getEventCoverImage, getPublicEventHref } from '@/lib/events';
@@ -347,7 +348,7 @@ export default function ManageEvent() {
         aria-label="Event management sections"
         className="border-line mt-7 mb-7 flex gap-1 overflow-auto border-b"
       >
-        {['Overview', 'Reservations', 'Seating', 'Settings'].map((item) => (
+        {['Overview', 'Reservations', 'Seating', 'Check-in', 'Settings'].map((item) => (
           <button
             key={item}
             type="button"
@@ -414,6 +415,8 @@ export default function ManageEvent() {
       )}
 
       {tab === 'Reservations' && <Reservations eventId={event.id} />}
+
+      {tab === 'Check-in' && <EventCheckIn event={event} />}
 
       {tab === 'Seating' && (
         <>
