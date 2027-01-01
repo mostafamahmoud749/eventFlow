@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { hash } from 'bcrypt';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
@@ -58,8 +58,37 @@ function deterministicHex(seed: string, length: number): string {
   return createHash('sha256').update(seed).digest('hex').slice(0, length);
 }
 
-function buildSeedQrCode(bookingKey: string, seatLabel: string): string {
-  return `EF-${deterministicHex(`qr:${bookingKey}:${seatLabel}`, 16).toUpperCase()}`;
+function resolveSeedTicketSigningSecret(): string {
+  const configured = process.env.TICKET_SIGNING_SECRET?.trim();
+  if (configured) {
+    return configured;
+  }
+  const jwtSecret = process.env.JWT_SECRET?.trim();
+  if (jwtSecret) {
+    return createHash('sha256')
+      .update(`eventflow:ticket-signing-dev-fallback:${jwtSecret}`)
+      .digest('hex');
+  }
+  return 'eventflow-seed-ticket-signing-secret-fallback-32chars';
+}
+
+function buildSeedQrCode(
+  eventId: string,
+  bookingKey: string,
+  seatLabel: string,
+): string {
+  const secret = resolveSeedTicketSigningSecret();
+  const code = createHash('sha256')
+    .update(`qr:${bookingKey}:${seatLabel}`)
+    .digest()
+    .subarray(0, 16)
+    .toString('base64url');
+  const sig = createHmac('sha256', secret)
+    .update(`${eventId}:${code}`)
+    .digest()
+    .subarray(0, 16)
+    .toString('base64url');
+  return `ef1.${code}.${sig}`;
 }
 
 function buildStripeIntentId(seed: string): string {
@@ -1765,6 +1794,7 @@ async function main() {
               return {
                 bookingSeatId: bs.id,
                 qrCode: buildSeedQrCode(
+                  event.id,
                   scenario.key,
                   `${seat.row}${seat.number}`,
                 ),
@@ -1905,6 +1935,7 @@ async function main() {
               return {
                 bookingSeatId: bs.id,
                 qrCode: buildSeedQrCode(
+                  event.id,
                   scenario.key,
                   `${seat.row}${seat.number}`,
                 ),

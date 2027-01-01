@@ -565,7 +565,10 @@ function buildSchemas(): Record<string, OpenApiSchemaObject> {
       ],
       properties: {
         id: { type: 'string', format: 'uuid' },
-        qrCode: { type: 'string', example: 'EF-9F8E7D6C5B4A3210' },
+        qrCode: {
+          type: 'string',
+          example: 'ef1.9f8e7d6c5b4a3210abcdef.1a2b3c4d5e6f7890abcdef',
+        },
         status: schemaRef('TicketStatus'),
         checkedInAt: nullable({ type: 'string', format: 'date-time' }),
         seatId: { type: 'string', format: 'uuid' },
