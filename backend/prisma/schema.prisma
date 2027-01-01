@@ -64,6 +64,7 @@ enum BookingEventAction {
   CANCELLED
   PAYMENT_FAILED
   REFUNDED
+  CHECKED_IN
 }
 
 enum IdempotencyStatus {
@@ -94,6 +95,7 @@ model User {
   bookings           Booking[]
   idempotencyRecords IdempotencyRecord[]
   refreshTokens      RefreshToken[]
+  checkedInTickets   Ticket[]            @relation("TicketCheckedInBy")
 }
 
 model RefreshToken {
@@ -286,12 +288,17 @@ model Ticket {
   qrCode        String       @unique
   status        TicketStatus @default(VALID)
   checkedInAt   DateTime?
+  checkedInById String?
   bookingSeatId String       @unique
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   bookingSeat BookingSeat @relation(fields: [bookingSeatId], references: [id], onDelete: Restrict)
+  checkedInBy User?       @relation("TicketCheckedInBy", fields: [checkedInById], references: [id], onDelete: SetNull)
+
+  @@index([checkedInById])
+  @@index([status])
 }
 
 model Refund {
