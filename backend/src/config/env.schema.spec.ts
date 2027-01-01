@@ -28,6 +28,7 @@ describe('validateEnv', () => {
       NODE_ENV: 'production',
       STRIPE_SECRET_KEY: 'sk_test_1234567890',
       STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+      TICKET_SIGNING_SECRET: 'ticket-signing-secret-at-least-32-characters-long',
     });
 
     expect(parsed.STRIPE_SECRET_KEY).toBe('sk_test_1234567890');
@@ -89,6 +90,8 @@ describe('validateEnv', () => {
           NODE_ENV: 'production',
           STRIPE_SECRET_KEY: 'sk_live_1234567890',
           STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+          TICKET_SIGNING_SECRET:
+            'ticket-signing-secret-at-least-32-characters-long',
         }).SWAGGER_ENABLED,
       ).toBe(false);
     });
@@ -132,6 +135,8 @@ describe('validateEnv', () => {
           NODE_ENV: 'production',
           STRIPE_SECRET_KEY: 'sk_live_1234567890',
           STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+          TICKET_SIGNING_SECRET:
+            'ticket-signing-secret-at-least-32-characters-long',
           SWAGGER_ENABLED: 'true',
         }).SWAGGER_ENABLED,
       ).toBe(true);
@@ -142,6 +147,8 @@ describe('validateEnv', () => {
           NODE_ENV: 'production',
           STRIPE_SECRET_KEY: 'sk_live_1234567890',
           STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+          TICKET_SIGNING_SECRET:
+            'ticket-signing-secret-at-least-32-characters-long',
           SWAGGER_ENABLED: '1',
         }).SWAGGER_ENABLED,
       ).toBe(true);
@@ -231,6 +238,78 @@ describe('validateEnv', () => {
       expect(() =>
         validateEnv({ ...BASE_ENV, HOLD_SWEEP_INTERVAL_SECONDS: '1.5' }),
       ).toThrow(/HOLD_SWEEP_INTERVAL_SECONDS/);
+    });
+  });
+
+  describe('TICKET_SIGNING_SECRET', () => {
+    it('derives a deterministic fallback distinct from JWT_SECRET outside production', () => {
+      const omitted = validateEnv({ ...BASE_ENV, NODE_ENV: 'development' });
+      const blank = validateEnv({
+        ...BASE_ENV,
+        NODE_ENV: 'test',
+        TICKET_SIGNING_SECRET: '   ',
+      });
+
+      expect(omitted.TICKET_SIGNING_SECRET).toMatch(/^[0-9a-f]{64}$/);
+      expect(omitted.TICKET_SIGNING_SECRET).not.toBe(BASE_ENV.JWT_SECRET);
+      expect(blank.TICKET_SIGNING_SECRET).toBe(omitted.TICKET_SIGNING_SECRET);
+    });
+
+    it('trims and preserves explicit secrets of at least 32 characters', () => {
+      const secret = 'ticket-signing-secret-at-least-32-characters-long';
+
+      const dev = validateEnv({
+        ...BASE_ENV,
+        NODE_ENV: 'development',
+        TICKET_SIGNING_SECRET: `  ${secret}  `,
+      });
+      expect(dev.TICKET_SIGNING_SECRET).toBe(secret);
+
+      const prod = validateEnv({
+        ...BASE_ENV,
+        NODE_ENV: 'production',
+        STRIPE_SECRET_KEY: 'sk_live_1234567890',
+        STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+        TICKET_SIGNING_SECRET: `  ${secret}  `,
+      });
+      expect(prod.TICKET_SIGNING_SECRET).toBe(secret);
+    });
+
+    it('rejects non-empty secrets shorter than 32 characters after trimming', () => {
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          TICKET_SIGNING_SECRET: 'too-short',
+        }),
+      ).toThrow(/TICKET_SIGNING_SECRET/);
+
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          TICKET_SIGNING_SECRET: `   ${'a'.repeat(31)}   `,
+        }),
+      ).toThrow(/TICKET_SIGNING_SECRET/);
+    });
+
+    it('requires TICKET_SIGNING_SECRET in production', () => {
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'production',
+          STRIPE_SECRET_KEY: 'sk_live_1234567890',
+          STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+        }),
+      ).toThrow(/TICKET_SIGNING_SECRET is required in production/);
+
+      expect(() =>
+        validateEnv({
+          ...BASE_ENV,
+          NODE_ENV: 'production',
+          STRIPE_SECRET_KEY: 'sk_live_1234567890',
+          STRIPE_WEBHOOK_SECRET: 'whsec_1234567890',
+          TICKET_SIGNING_SECRET: '   ',
+        }),
+      ).toThrow(/TICKET_SIGNING_SECRET is required in production/);
     });
   });
 });

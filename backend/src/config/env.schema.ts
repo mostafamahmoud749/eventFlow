@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseRedisUrl } from './redis-config.js';
 
@@ -26,6 +27,19 @@ const optionalStripeEnv = (pattern: RegExp, message: string) =>
     .optional()
     .transform((val) => (val === '' ? undefined : val))
     .pipe(z.string().regex(pattern, message).optional());
+
+const optionalTicketSigningSecret = () =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((val) => (val === '' ? undefined : val))
+    .pipe(
+      z
+        .string()
+        .min(32, 'TICKET_SIGNING_SECRET must be at least 32 characters')
+        .optional(),
+    );
 
 const optionalEnvBoolean = (name: string) =>
   z.preprocess(
@@ -56,6 +70,7 @@ export const envSchema = z
     DATABASE_URL: z.string().min(1),
     CORS_ORIGIN: z.string().default('http://localhost:3000'),
     JWT_SECRET: z.string().min(32),
+    TICKET_SIGNING_SECRET: optionalTicketSigningSecret(),
     JWT_EXPIRES_IN_SECONDS: z.coerce.number().int().positive().default(3600),
     REFRESH_TOKEN_EXPIRES_IN_SECONDS: z.coerce
       .number()
@@ -93,10 +108,22 @@ export const envSchema = z
           message: 'STRIPE_WEBHOOK_SECRET is required in production',
         });
       }
+      if (!env.TICKET_SIGNING_SECRET) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['TICKET_SIGNING_SECRET'],
+          message: 'TICKET_SIGNING_SECRET is required in production',
+        });
+      }
     }
   })
   .transform((env) => ({
     ...env,
+    TICKET_SIGNING_SECRET:
+      env.TICKET_SIGNING_SECRET ??
+      createHash('sha256')
+        .update(`eventflow:ticket-signing-dev-fallback:${env.JWT_SECRET}`)
+        .digest('hex'),
     SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
   }));
 

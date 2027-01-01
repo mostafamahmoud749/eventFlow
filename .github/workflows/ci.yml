@@ -53,6 +53,7 @@ jobs:
       REDIS_HOST: localhost
       REDIS_PORT: 6379
       JWT_SECRET: ci-test-jwt-secret-key-at-least-32-characters
+      TICKET_SIGNING_SECRET: ci-test-ticket-signing-secret-at-least-32-characters
       CORS_ORIGIN: http://localhost:3000
 
     steps:
