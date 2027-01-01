@@ -7,32 +7,41 @@ import { UserRound, Bell, Heart, ArrowRight, CheckCircle2, LayoutDashboard } fro
 import type { Booking } from '@/types';
 import { getBookingsApi } from '@/lib/api/bookings';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { DemoContext } from '@/components/common/DemoProvider';
+import {
+  PreferencesContext,
+  type ProfilePreferences,
+} from '@/components/common/PreferencesProvider';
+import EmptyState from '@/components/common/EmptyState';
 import Input from '@/components/common/Input';
 import Button from '@/components/common/Button';
 import TicketCard from '@/components/profile/TicketCard';
 
 export default function Profile() {
-  const { data, setData, ready } = useContext(DemoContext);
-  const { user: authUser, isAuthenticated } = useAuth();
-  const [form, setForm] = useState(data.user);
+  const { preferences, setPreferences, ready } = useContext(PreferencesContext);
+  const { user: authUser, isAuthenticated, isLoading: authLoading } = useAuth();
+  const [form, setForm] = useState<ProfilePreferences>({
+    name: '',
+    email: '',
+    city: '',
+    notifications: true,
+  });
   const [saved, setSaved] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [latestBooking, setLatestBooking] = useState<Booking | null>(null);
 
   useEffect(() => {
-    if (!ready) return;
-    if (authUser) {
-      setForm({
-        name: authUser.name,
-        email: authUser.email,
-        city: authUser.city || data.user.city,
-        notifications: authUser.notificationsEnabled ?? data.user.notifications,
-      });
-    } else {
-      setForm(data.user);
-    }
-  }, [ready, authUser, data.user]);
+    if (!ready || !authUser) return;
+    const savedProfile =
+      preferences.profile.email.toLowerCase() === authUser.email.toLowerCase()
+        ? preferences.profile
+        : null;
+    setForm({
+      name: savedProfile?.name || authUser.name,
+      email: savedProfile?.email || authUser.email,
+      city: savedProfile?.city || authUser.city || '',
+      notifications: savedProfile?.notifications ?? authUser.notificationsEnabled ?? true,
+    });
+  }, [ready, authUser, preferences.profile]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -63,11 +72,49 @@ export default function Profile() {
     if (!form.city.trim()) fieldErrors.city = 'Enter your city.';
     setErrors(fieldErrors);
     if (Object.keys(fieldErrors).length) return;
-    setData((prev) => ({
+    setPreferences((prev) => ({
       ...prev,
-      user: { ...form, name: form.name.trim(), email: form.email.trim(), city: form.city.trim() },
+      profile: { ...form, name: form.name.trim(), email: form.email.trim(), city: form.city.trim() },
     }));
     setSaved(true);
+  }
+
+  function toggleNotifications() {
+    const nextValue = !form.notifications;
+    setForm((prev) => ({ ...prev, notifications: nextValue }));
+    setPreferences((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        name: prev.profile.name || form.name,
+        email: prev.profile.email || form.email,
+        city: prev.profile.city || form.city,
+        notifications: nextValue,
+      },
+    }));
+  }
+
+  if (authLoading) {
+    return (
+      <div className="page-container py-10 lg:py-14" aria-busy="true">
+        <div className="bg-line/50 mb-4 h-4 w-36 animate-pulse rounded" />
+        <div className="bg-line/60 mb-8 h-10 w-48 animate-pulse rounded" />
+        <div className="border-line h-80 animate-pulse rounded-xl border bg-white" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="page-container py-16">
+        <EmptyState
+          title="Sign in to view your profile"
+          description="Manage your personal details, notification preferences, and tickets from your account."
+          href="/login?next=%2Fprofile"
+          label="Sign in"
+        />
+      </div>
+    );
   }
 
   return (
@@ -81,28 +128,28 @@ export default function Profile() {
         <aside className="flex flex-wrap gap-2 lg:flex-col">
           <a
             href="#personal"
-            className="bg-mint text-brand flex items-center gap-3 rounded-lg p-3 text-sm font-semibold"
+            className="bg-mint text-brand flex items-center gap-3 rounded-lg p-3 text-sm font-semibold transition-colors"
           >
             <UserRound className="size-4" />
             Personal information
           </a>
           <a
             href="#preferences"
-            className="text-muted hover:bg-mint flex items-center gap-3 rounded-lg p-3 text-sm"
+            className="text-muted hover:bg-mint hover:text-brand flex items-center gap-3 rounded-lg p-3 text-sm transition-colors"
           >
             <Bell className="size-4" />
             Preferences
           </a>
           <Link
             href="/events?saved=true"
-            className="text-muted hover:bg-mint flex items-center gap-3 rounded-lg p-3 text-sm"
+            className="text-muted hover:bg-mint hover:text-brand flex items-center gap-3 rounded-lg p-3 text-sm transition-colors"
           >
             <Heart className="size-4" />
-            Saved events ({data.favorites.length})
+            Saved events ({preferences.favorites.length})
           </Link>
           <Link
             href="/dashboard"
-            className="text-muted hover:bg-mint flex items-center gap-3 rounded-lg p-3 text-sm"
+            className="text-muted hover:bg-mint hover:text-brand flex items-center gap-3 rounded-lg p-3 text-sm transition-colors"
           >
             <LayoutDashboard className="size-4" />
             Organizer workspace
@@ -123,10 +170,12 @@ export default function Profile() {
               <div className="text-center">
                 <div className="bg-mint font-heading text-brand mx-auto flex size-24 items-center justify-center rounded-full text-3xl font-bold">
                   {form.name
-                    .split(' ')
-                    .map((part) => part[0])
+                    .trim()
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .map((part) => part[0]?.toUpperCase() ?? '')
                     .slice(0, 2)
-                    .join('')}
+                    .join('') || 'U'}
                 </div>
                 <p className="text-muted mt-3 text-xs">Your EventFlow profile</p>
               </div>
@@ -160,7 +209,7 @@ export default function Profile() {
                   {saved && (
                     <p role="status" className="text-brand flex items-center gap-1.5 text-sm">
                       <CheckCircle2 className="size-4" />
-                      Profile saved locally
+                      Changes saved
                     </p>
                   )}
                   <Button type="submit">Save changes</Button>
@@ -175,26 +224,19 @@ export default function Profile() {
                 <div>
                   <h2 className="text-base">Event updates</h2>
                   <p className="text-muted mt-1 text-sm leading-6">
-                    Keep your notification preference on file.
-                    <br />
-                    Demo preference only; no emails are sent.
+                    Receive updates about your upcoming bookings and events you follow.
                   </p>
                 </div>
               </div>
               <button
                 role="switch"
-                aria-checked={data.user.notifications}
+                aria-checked={form.notifications}
                 aria-label="Event update notifications"
-                onClick={() =>
-                  setData((prev) => ({
-                    ...prev,
-                    user: { ...prev.user, notifications: !prev.user.notifications },
-                  }))
-                }
-                className={`flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition ${data.user.notifications ? 'bg-brand' : 'bg-line'}`}
+                onClick={toggleNotifications}
+                className={`flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors ${form.notifications ? 'bg-brand hover:bg-brand-hover' : 'bg-line hover:bg-muted/35'}`}
               >
                 <span
-                  className={`size-5 rounded-full bg-white shadow-sm transition-transform ${data.user.notifications ? 'translate-x-5' : ''}`}
+                  className={`size-5 rounded-full bg-white shadow-sm transition-transform ${form.notifications ? 'translate-x-5' : ''}`}
                 />
               </button>
             </div>
@@ -204,9 +246,10 @@ export default function Profile() {
               <h2 className="text-xl">Your latest good plan</h2>
               <Link
                 href="/tickets"
-                className="text-brand flex items-center gap-2 text-sm font-semibold"
+                className="group text-brand hover:text-brand-hover flex items-center gap-2 text-sm font-semibold transition-colors"
               >
-                All tickets <ArrowRight className="size-4" />
+                All tickets{' '}
+                <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
               </Link>
             </div>
             {latestBooking ? (
@@ -217,9 +260,6 @@ export default function Profile() {
               </p>
             )}
           </section>
-          <p className="text-muted text-xs">
-            Demo profile · Changes are saved in this browser only.
-          </p>
         </div>
       </div>
     </div>

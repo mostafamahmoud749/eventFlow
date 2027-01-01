@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
 import AuthProvider from '@/components/auth/AuthProvider';
-import DemoProvider from '@/components/common/DemoProvider';
+import PreferencesProvider from '@/components/common/PreferencesProvider';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -18,7 +18,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         <AuthProvider>
-          <DemoProvider>
+          <PreferencesProvider>
             <a
               href="#main-content"
               className="sr-only fixed top-4 left-4 z-50 rounded-lg bg-white p-4 focus:not-sr-only"
@@ -32,7 +32,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               </main>
               <Footer />
             </div>
-          </DemoProvider>
+          </PreferencesProvider>
         </AuthProvider>
       </body>
     </html>

@@ -32,8 +32,3 @@ export async function getVenuesApi(params?: VenueQueryParams): Promise<Venue[]> 
   });
   return data;
 }
-
-export async function getVenueApi(id: string): Promise<Venue> {
-  const { data } = await apiClient.get<Venue>(`/venues/${encodeURIComponent(id)}`);
-  return data;
-}

@@ -2,14 +2,6 @@ import { CircleDot, Drama, Layers, Music2, Palette, Sparkles } from 'lucide-reac
 import type { LucideIcon } from 'lucide-react';
 import type { Category } from '@/types';
 
-export const categoryIcons: Record<string, LucideIcon> = {
-  Music: Music2,
-  Sports: CircleDot,
-  Arts: Palette,
-  Theatre: Drama,
-  Workshops: Layers,
-};
-
 const normalizedCategoryIcons: Record<string, LucideIcon> = {
   music: Music2,
   sports: CircleDot,

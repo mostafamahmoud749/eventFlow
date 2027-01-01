@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Phase 4: Catalog, Events & Seat Map (matches backend API contract)
+// Catalog, Events & Seat Map (matches backend API contract)
 // ---------------------------------------------------------------------------
 
 export type EventStatus = 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
@@ -177,7 +177,7 @@ export type VenueQueryParams = {
 };
 
 // ---------------------------------------------------------------------------
-// Phase 6: Bookings, Payments & Tickets (matches backend API contract)
+// Bookings, Payments & Tickets (matches backend API contract)
 // ---------------------------------------------------------------------------
 
 export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
@@ -279,11 +279,7 @@ export type EventCheckInStats = {
   cancelled: number;
 };
 
-// Local demo profile shape (Profile preferences remain local until profile API)
-export type User = { name: string; email: string; city: string; notifications: boolean };
-
-// ---------------------------------------------------------------------------
-// Phase 3: Auth & API Error Types
+// Auth & API Error Types
 // ---------------------------------------------------------------------------
 
 export type Role = 'ATTENDEE' | 'ORGANIZER' | 'ADMIN';
@@ -334,7 +330,7 @@ export type ApiErrorResponse = {
 };
 
 // ---------------------------------------------------------------------------
-// Phase 7: Real-Time Seat Updates (matches backend WebSocket contract)
+// Real-Time Seat Updates (matches backend WebSocket contract)
 // ---------------------------------------------------------------------------
 
 export type SeatsUpdatedEvent = {

@@ -7,7 +7,7 @@ export default function ErrorPage({ reset }: { reset: () => void }) {
     <div className="page-container py-24 text-center">
       <h1 className="text-3xl">Something interrupted the good plans.</h1>
       <p className="text-muted mt-4">
-        Try loading this page again. Your saved demo data stays in your browser.
+        Please try loading this page again. If the issue persists, return to the home page.
       </p>
       <Button onClick={reset} className="mt-7">
         Try again

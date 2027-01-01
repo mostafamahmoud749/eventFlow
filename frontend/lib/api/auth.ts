@@ -2,7 +2,6 @@ import axios from 'axios';
 import type {
   ApiErrorResponse,
   AuthResponse,
-  AuthTokens,
   AuthUser,
   LoginRequest,
   RegisterRequest,
@@ -22,11 +21,6 @@ export async function registerApi(payload: RegisterRequest): Promise<AuthRespons
 
 export async function loginApi(payload: LoginRequest): Promise<AuthResponse> {
   const { data } = await apiClient.post<AuthResponse>('/auth/login', payload);
-  return data;
-}
-
-export async function refreshApi(refreshToken: string): Promise<AuthTokens> {
-  const { data } = await apiClient.post<AuthTokens>('/auth/refresh', { refreshToken });
   return data;
 }
 

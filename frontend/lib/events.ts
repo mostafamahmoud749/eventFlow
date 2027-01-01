@@ -1,7 +1,4 @@
-import { events } from '@/data/events';
 import type { Event } from '@/types';
-// TODO: Remove legacy helpers once Steps 3–4 & Phase 5/6 complete
-import type { LegacyEvent } from '@/types/legacy-demo';
 
 const CATEGORY_FALLBACK_IMAGES: Record<string, string> = {
   music: '/images/music.jpg',
@@ -108,17 +105,4 @@ export function getCairoDateBounds(preset: string): { from?: string; to?: string
   }
 
   return {};
-}
-
-// Legacy demo helpers (used by unmigrated Steps 3–4 & Phase 5/6 components)
-export function getAllEvents(localEvents: LegacyEvent[]) {
-  return [
-    ...events.map((event) => localEvents.find((item) => item.id === event.id) || event),
-    ...localEvents.filter((event) => !events.some((item) => item.id === event.id)),
-  ];
-}
-
-export function getEventHref(event: LegacyEvent, step = '') {
-  const isExample = events.some((item) => item.id === event.id);
-  return `/events/${isExample ? event.id : 'local'}${step}${isExample ? '' : `?event=${encodeURIComponent(event.id)}`}`;
 }

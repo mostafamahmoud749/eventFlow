@@ -8,10 +8,11 @@ import { getEventsApi } from '@/lib/api/events';
 import { getCategoriesApi, getVenuesApi } from '@/lib/api/catalog';
 import { parseApiError } from '@/lib/api/auth';
 import { getCategoryIcon } from '@/components/events/CategoryBadge';
-import { DemoContext } from '@/components/common/DemoProvider';
+import { PreferencesContext } from '@/components/common/PreferencesProvider';
 import EventGrid from '@/components/events/EventGrid';
 import Button from '@/components/common/Button';
 import EmptyState from '@/components/common/EmptyState';
+import Select from '@/components/common/Select';
 import { getCairoDateBounds } from '@/lib/events';
 import { formatPrice } from '@/lib/format';
 
@@ -54,7 +55,7 @@ function ResultsSkeleton() {
 export default function ExploreEvents() {
   const params = useSearchParams();
   const router = useRouter();
-  const { data } = useContext(DemoContext);
+  const { preferences } = useContext(PreferencesContext);
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -238,8 +239,9 @@ export default function ExploreEvents() {
   }
 
   const displayedEvents = useMemo(
-    () => (savedOnly ? events.filter((event) => data.favorites.includes(event.id)) : events),
-    [events, savedOnly, data.favorites],
+    () =>
+      savedOnly ? events.filter((event) => preferences.favorites.includes(event.id)) : events,
+    [events, savedOnly, preferences.favorites],
   );
 
   function isCategorySelected(item: Category): boolean {
@@ -256,29 +258,26 @@ export default function ExploreEvents() {
       </p>
 
       <div className="border-line mt-8 grid gap-3 rounded-xl border bg-white p-3 sm:grid-cols-[1fr_auto] lg:grid-cols-[minmax(0,1fr)_176px_auto]">
-        <label className="flex min-h-12 min-w-0 items-center gap-3 px-3 sm:col-span-2 lg:col-span-1">
+        <label className="border-line bg-canvas/55 not-focus-within:hover:border-brand not-focus-within:hover:bg-canvas focus-within:border-brand focus-within:ring-brand/15 flex min-h-12 min-w-0 items-center gap-3 rounded-lg border px-3 transition-colors focus-within:bg-white focus-within:ring-2 sm:col-span-2 lg:col-span-1">
           <Search className="text-muted size-5 shrink-0" />
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             aria-label="Search events"
             placeholder="Search events, artists, or organizers"
-            className="w-full min-w-0 bg-transparent py-3 text-sm outline-none"
+            className="w-full min-w-0 bg-transparent py-3 text-sm outline-none focus-visible:outline-none"
           />
         </label>
-        <select
-          aria-label="Event city"
+        <Select
+          ariaLabel="Event city"
           value={city}
-          onChange={(e) => updateFilter('city', e.target.value)}
-          className="field"
-        >
-          <option value="">All cities</option>
-          {cityOptions.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
+          onChange={(val) => updateFilter('city', val)}
+          triggerClassName="min-h-12"
+          options={[
+            { value: '', label: 'All cities' },
+            ...cityOptions.map((item) => ({ value: item, label: item })),
+          ]}
+        />
         <Button
           onClick={() =>
             document
@@ -295,7 +294,7 @@ export default function ExploreEvents() {
         <button
           aria-pressed={category === 'All'}
           onClick={() => updateFilter('category', 'All')}
-          className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-5 py-2.5 text-sm font-medium transition ${category === 'All' ? 'border-brand bg-brand text-white' : 'border-line hover:border-brand bg-white'}`}
+          className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-5 py-2.5 text-sm font-medium transition ${category === 'All' ? 'border-brand bg-brand hover:bg-brand-hover text-white' : 'border-line hover:border-brand hover:text-brand bg-white'}`}
         >
           All
         </button>
@@ -307,7 +306,7 @@ export default function ExploreEvents() {
               key={item.id}
               aria-pressed={active}
               onClick={() => updateFilter('category', item.slug)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-5 py-2.5 text-sm font-medium transition ${active ? 'border-brand bg-brand text-white' : 'border-line hover:border-brand bg-white'}`}
+              className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-5 py-2.5 text-sm font-medium transition ${active ? 'border-brand bg-brand hover:bg-brand-hover text-white' : 'border-line hover:border-brand hover:text-brand bg-white'}`}
             >
               <Icon className="size-4" />
               {item.name}
@@ -333,7 +332,7 @@ export default function ExploreEvents() {
             <h2 className="text-base">Filters</h2>
             <button
               onClick={() => router.replace('/events', { scroll: false })}
-              className="text-brand text-xs font-medium underline underline-offset-4"
+              className="text-brand hover:text-brand-hover text-xs font-medium underline underline-offset-4 transition-colors"
             >
               Clear all
             </button>
@@ -350,7 +349,7 @@ export default function ExploreEvents() {
                 ].map((option) => (
                   <label
                     key={option.value}
-                    className="text-muted flex min-h-9 items-center gap-2.5 text-sm"
+                    className="text-muted hover:text-ink flex min-h-9 cursor-pointer items-center gap-2.5 text-sm transition-colors"
                   >
                     <input
                       type="radio"
@@ -391,22 +390,18 @@ export default function ExploreEvents() {
             <label htmlFor="area" className="mb-3 block text-sm font-semibold">
               Neighborhood
             </label>
-            <select
+            <Select
               id="area"
               value={area}
-              onChange={(e) => updateFilter('area', e.target.value)}
-              className="field"
-            >
-              <option value="all">All areas</option>
-              {areaOptions.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => updateFilter('area', val)}
+              options={[
+                { value: 'all', label: 'All areas' },
+                ...areaOptions.map((item) => ({ value: item, label: item })),
+              ]}
+            />
           </div>
           <div className="border-line space-y-4 border-t pt-5">
-            <label className="text-muted flex items-center gap-2 text-sm">
+            <label className="text-muted hover:text-ink flex cursor-pointer items-center gap-2 text-sm transition-colors">
               <input
                 type="checkbox"
                 checked={accessible}
@@ -415,7 +410,7 @@ export default function ExploreEvents() {
               />
               Wheelchair accessible
             </label>
-            <label className="text-muted flex items-center gap-2 text-sm">
+            <label className="text-muted hover:text-ink flex cursor-pointer items-center gap-2 text-sm transition-colors">
               <input
                 type="checkbox"
                 checked={savedOnly}
@@ -434,19 +429,22 @@ export default function ExploreEvents() {
                 ? 'Loading events…'
                 : `${displayedEvents.length} ${displayedEvents.length === 1 ? 'event' : 'events'}${city ? ` in ${city}` : ''}`}
             </p>
-            <label className="text-muted flex items-center gap-2 text-xs">
-              Sort by
-              <select
+            <div className="text-muted flex items-center gap-2 text-xs">
+              <span>Sort by</span>
+              <Select
+                ariaLabel="Sort events by"
                 value={sort}
-                onChange={(e) => updateFilter('sort', e.target.value)}
-                className="field w-auto"
-              >
-                <option value="recommended">Recommended</option>
-                <option value="date">Soonest first</option>
-                <option value="price-low">Price: low to high</option>
-                <option value="price-high">Price: high to low</option>
-              </select>
-            </label>
+                onChange={(val) => updateFilter('sort', val)}
+                className="w-44"
+                align="right"
+                options={[
+                  { value: 'recommended', label: 'Recommended' },
+                  { value: 'date', label: 'Soonest first' },
+                  { value: 'price-low', label: 'Price: low to high' },
+                  { value: 'price-high', label: 'Price: high to low' },
+                ]}
+              />
+            </div>
           </div>
 
           {loading ? (

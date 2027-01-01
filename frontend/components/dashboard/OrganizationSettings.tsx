@@ -4,28 +4,36 @@ import { useContext, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AudioLines, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { DemoContext } from '@/components/common/DemoProvider';
+import {
+  PreferencesContext,
+  type OrganizationPreferences,
+} from '@/components/common/PreferencesProvider';
 import Input from '@/components/common/Input';
 import Button from '@/components/common/Button';
 
 export default function OrganizationSettings() {
-  const { data, setData, ready } = useContext(DemoContext);
+  const { preferences, setPreferences, ready } = useContext(PreferencesContext);
   const { user: authUser } = useAuth();
-  const [form, setForm] = useState(data.organization);
+  const [form, setForm] = useState<OrganizationPreferences>({
+    name: '',
+    email: '',
+    description: '',
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
+
   useEffect(() => {
-    if (!ready) return;
-    if (authUser) {
-      setForm((prev) => ({
-        name: authUser.name,
-        email: authUser.email,
-        description: prev.description || data.organization.description,
-      }));
-    } else {
-      setForm(data.organization);
-    }
-  }, [ready, authUser, data.organization]);
+    if (!ready || !authUser) return;
+    const savedOrg =
+      preferences.organization.email.toLowerCase() === authUser.email.toLowerCase()
+        ? preferences.organization
+        : null;
+    setForm({
+      name: savedOrg?.name || authUser.name,
+      email: savedOrg?.email || authUser.email,
+      description: savedOrg?.description || '',
+    });
+  }, [ready, authUser, preferences.organization]);
 
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,7 +43,7 @@ export default function OrganizationSettings() {
       fieldErrors.email = 'Enter a valid contact email.';
     setErrors(fieldErrors);
     if (Object.keys(fieldErrors).length) return;
-    setData((prev) => ({
+    setPreferences((prev) => ({
       ...prev,
       organization: { ...form, name: form.name.trim(), email: form.email.trim() },
     }));
@@ -94,15 +102,12 @@ export default function OrganizationSettings() {
           {saved && (
             <p role="status" className="text-brand flex items-center gap-2 text-sm">
               <CheckCircle2 className="size-4" />
-              Saved locally
+              Changes saved
             </p>
           )}
           <Button type="submit">Save changes</Button>
         </div>
       </form>
-      <p className="text-muted mt-5 text-xs">
-        These preferences apply to your local demo workspace and future events.
-      </p>
     </div>
   );
 }
