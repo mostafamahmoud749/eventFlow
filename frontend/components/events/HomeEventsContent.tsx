@@ -128,9 +128,10 @@ export default function HomeEventsContent() {
             </p>
             <Link
               href="/events"
-              className="text-brand mt-7 inline-flex items-center gap-2 text-sm font-semibold"
+              className="group text-brand hover:text-brand-hover mt-7 inline-flex items-center gap-2 text-sm font-semibold transition-colors"
             >
-              Find your next experience <ArrowUpRight className="size-5" />
+              Find your next experience{' '}
+              <ArrowUpRight className="size-5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </Link>
           </div>
           <div className="relative h-72 overflow-hidden rounded-2xl sm:h-96 lg:h-[425px]">
@@ -140,14 +141,17 @@ export default function HomeEventsContent() {
                 aria-label="Loading spotlight event"
               />
             ) : spotlight ? (
-              <>
+              <Link
+                href={getPublicEventHref(spotlight)}
+                className="group relative block h-full w-full"
+              >
                 <Image
                   src={getEventCoverImage(spotlight)}
                   alt={`${spotlight.title} cover image`}
                   fill
                   priority
                   sizes="(max-width: 1023px) 100vw, 600px"
-                  className="object-cover"
+                  className="object-cover transition-transform duration-500 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
                 <span className="absolute top-5 left-5 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold">
@@ -165,24 +169,23 @@ export default function HomeEventsContent() {
                       {formatDayMonth(spotlight.startsAt, true)}
                     </p>
                   </div>
-                  <Link
-                    href={getPublicEventHref(spotlight)}
-                    aria-label={`Discover ${spotlight.title}`}
-                    className="text-ink flex size-12 shrink-0 items-center justify-center rounded-full bg-white"
+                  <span
+                    aria-hidden="true"
+                    className="text-ink group-hover:bg-brand flex size-12 shrink-0 items-center justify-center rounded-full bg-white transition-colors group-hover:text-white"
                   >
                     <ArrowUpRight />
-                  </Link>
+                  </span>
                 </div>
-              </>
+              </Link>
             ) : (
-              <>
+              <Link href="/events" className="group relative block h-full w-full">
                 <Image
                   src="/images/jazz.jpg"
                   alt="Live event atmosphere"
                   fill
                   priority
                   sizes="(max-width: 1023px) 100vw, 600px"
-                  className="object-cover"
+                  className="object-cover transition-transform duration-500 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
                 <div className="absolute right-6 bottom-6 left-6 flex items-end justify-between gap-4 text-white">
@@ -195,19 +198,18 @@ export default function HomeEventsContent() {
                       New concerts, workshops, and live nights added regularly.
                     </p>
                   </div>
-                  <Link
-                    href="/events"
-                    aria-label="Explore all events"
-                    className="text-ink flex size-12 shrink-0 items-center justify-center rounded-full bg-white"
+                  <span
+                    aria-hidden="true"
+                    className="text-ink group-hover:bg-brand flex size-12 shrink-0 items-center justify-center rounded-full bg-white transition-colors group-hover:text-white"
                   >
                     <ArrowUpRight />
-                  </Link>
+                  </span>
                 </div>
-              </>
+              </Link>
             )}
           </div>
         </div>
-        <div className="border-line shadow-card relative mt-7 rounded-xl border bg-white p-5 lg:mt-8 lg:p-6">
+        <div className="border-line shadow-card relative z-20 mt-7 rounded-xl border bg-white p-5 lg:mt-8 lg:p-6">
           <h2 className="mb-4 text-lg">What are you into?</h2>
           <SearchBar />
         </div>
@@ -242,7 +244,7 @@ export default function HomeEventsContent() {
                   >
                     <Icon className="text-brand size-6 shrink-0 transition group-hover:-rotate-6" />
                     <span className="truncate text-sm font-semibold">{category.name}</span>
-                    <ArrowUpRight className="text-muted ml-auto hidden size-4 shrink-0 lg:block" />
+                    <ArrowUpRight className="text-muted group-hover:text-brand ml-auto hidden size-4 shrink-0 transition-colors lg:block" />
                   </Link>
                 );
               })}
@@ -255,21 +257,32 @@ export default function HomeEventsContent() {
         <section className="page-container pb-14">
           <div className="border-line overflow-hidden rounded-xl border bg-white p-4 md:p-5">
             <div className="grid items-center gap-6 md:grid-cols-[280px_1fr_auto]">
-              <div className="relative h-52 overflow-hidden rounded-lg">
+              <Link
+                href={getPublicEventHref(featured)}
+                aria-label={`View ${featured.title}`}
+                className="group relative block h-52 overflow-hidden rounded-lg"
+              >
                 <Image
                   src={getEventCoverImage(featured)}
-                  alt={`${featured.title} preview`}
+                  alt=""
                   fill
                   sizes="400px"
-                  className="object-cover"
+                  className="object-cover transition-transform duration-500 group-hover:scale-105"
                 />
                 <span className="text-coral absolute top-3 left-3 rounded-md bg-white px-3 py-1 text-xs font-semibold">
                   Featured pick
                 </span>
-              </div>
+              </Link>
               <div>
                 <CategoryBadge category={featured.category} />
-                <h2 className="mt-3 mb-4 text-3xl">{featured.title}</h2>
+                <h2 className="mt-3 mb-4 text-3xl">
+                  <Link
+                    href={getPublicEventHref(featured)}
+                    className="hover:text-brand transition-colors"
+                  >
+                    {featured.title}
+                  </Link>
+                </h2>
                 <p className="text-muted mb-3 line-clamp-2 max-w-md text-sm leading-6">
                   {featured.description ||
                     'Reserve your favorite seats early and experience a live night to remember.'}
@@ -311,9 +324,10 @@ export default function HomeEventsContent() {
           </div>
           <Link
             href="/events"
-            className="text-brand inline-flex items-center gap-2 text-sm font-semibold"
+            className="group text-brand hover:text-brand-hover inline-flex items-center gap-2 text-sm font-semibold transition-colors"
           >
-            View all events <ArrowRight className="size-4" />
+            View all events{' '}
+            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
           </Link>
         </div>
 
@@ -358,9 +372,10 @@ export default function HomeEventsContent() {
           </div>
           <Link
             href="/dashboard/events/new"
-            className="text-brand relative inline-flex min-h-12 shrink-0 items-center gap-3 rounded-lg bg-white px-6 py-3 text-sm font-semibold"
+            className="group text-brand hover:bg-mint hover:text-brand-hover relative inline-flex min-h-12 shrink-0 items-center gap-3 rounded-lg bg-white px-6 py-3 text-sm font-semibold transition-colors"
           >
-            Create your first event <ArrowUpRight className="text-coral size-5" />
+            Create your first event{' '}
+            <ArrowUpRight className="text-coral size-5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </Link>
         </div>
       </section>

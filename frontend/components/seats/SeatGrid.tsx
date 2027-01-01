@@ -125,7 +125,7 @@ export default function SeatGrid({
             aria-label="Zoom out seating map"
             disabled={size === 44}
             onClick={() => setSize(size - 8)}
-            className="border-line flex size-11 items-center justify-center rounded-lg border disabled:opacity-30"
+            className="border-line enabled:hover:border-brand enabled:hover:bg-mint/40 enabled:hover:text-brand flex size-11 items-center justify-center rounded-lg border bg-white transition-colors disabled:cursor-not-allowed disabled:opacity-30"
           >
             <Minus className="size-4" />
           </button>
@@ -133,7 +133,7 @@ export default function SeatGrid({
             type="button"
             aria-label="Reset seating map zoom"
             onClick={() => setSize(44)}
-            className="border-line flex size-11 items-center justify-center rounded-lg border"
+            className="border-line enabled:hover:border-brand enabled:hover:bg-mint/40 enabled:hover:text-brand flex size-11 items-center justify-center rounded-lg border bg-white transition-colors disabled:cursor-not-allowed disabled:opacity-30"
           >
             <RotateCcw className="size-4" />
           </button>
@@ -142,7 +142,7 @@ export default function SeatGrid({
             aria-label="Zoom in seating map"
             disabled={size === 68}
             onClick={() => setSize(size + 8)}
-            className="border-line flex size-11 items-center justify-center rounded-lg border disabled:opacity-30"
+            className="border-line enabled:hover:border-brand enabled:hover:bg-mint/40 enabled:hover:text-brand flex size-11 items-center justify-center rounded-lg border bg-white transition-colors disabled:cursor-not-allowed disabled:opacity-30"
           >
             <Plus className="size-4" />
           </button>

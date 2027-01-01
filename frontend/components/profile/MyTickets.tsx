@@ -78,8 +78,10 @@ export default function MyTickets() {
             type="button"
             aria-pressed={tab === item}
             onClick={() => setTab(item)}
-            className={`min-h-11 rounded-md px-7 text-sm font-semibold capitalize ${
-              tab === item ? 'text-brand bg-white shadow-sm' : 'text-muted'
+            className={`min-h-11 rounded-md px-7 text-sm font-semibold capitalize transition-colors ${
+              tab === item
+                ? 'text-brand bg-white shadow-sm'
+                : 'text-muted hover:text-brand hover:bg-white/60'
             }`}
           >
             {item}

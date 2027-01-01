@@ -1,12 +1,13 @@
 import Image from 'next/image';
+import Link from 'next/link';
 import { CalendarDays, MapPin, X } from 'lucide-react';
 import type { Event, Seat } from '@/types';
-import { getEventCoverImage } from '@/lib/events';
+import { getEventCoverImage, getPublicEventHref } from '@/lib/events';
 import { formatDate, formatPrice } from '@/lib/format';
 import { getTotals } from '@/lib/seats';
 
 type BookingSummaryProps = {
-  event: Pick<Event, 'title' | 'startsAt' | 'coverImageUrl' | 'category' | 'venue'>;
+  event: Pick<Event, 'id' | 'slug' | 'title' | 'startsAt' | 'coverImageUrl' | 'category' | 'venue'>;
   seats: Seat[];
   totals?: {
     subtotal: number;
@@ -22,14 +23,29 @@ export default function BookingSummary({ event, seats, totals, onRemove }: Booki
   const fee = totals ? totals.serviceFee : computed.fee;
   const total = totals ? totals.totalPrice : computed.total;
   const coverImage = getEventCoverImage(event);
+  const eventHref = getPublicEventHref(event);
 
   return (
     <>
       <h2 className="mb-5 text-xl">Your {onRemove ? 'seats' : 'order summary'}</h2>
-      <div className="relative mb-4 h-36 overflow-hidden rounded-lg">
-        <Image src={coverImage} alt="" fill sizes="340px" className="object-cover" />
-      </div>
-      <h3 className="text-lg">{event.title}</h3>
+      <Link
+        href={eventHref}
+        aria-label={`View ${event.title}`}
+        className="group relative mb-4 block h-36 overflow-hidden rounded-lg"
+      >
+        <Image
+          src={coverImage}
+          alt=""
+          fill
+          sizes="340px"
+          className="object-cover transition-transform duration-500 group-hover:scale-105"
+        />
+      </Link>
+      <h3 className="text-lg">
+        <Link href={eventHref} className="hover:text-brand transition-colors">
+          {event.title}
+        </Link>
+      </h3>
       <p className="text-muted mt-3 mb-2 flex items-center gap-2 text-xs">
         <CalendarDays className="size-3.5 shrink-0" />
         {formatDate(event.startsAt, true)}
@@ -65,7 +81,7 @@ export default function BookingSummary({ event, seats, totals, onRemove }: Booki
                       type="button"
                       aria-label={`Remove seat ${seat.label}`}
                       onClick={() => onRemove(seat)}
-                      className="hover:bg-canvas flex size-8 items-center justify-center rounded"
+                      className="text-muted hover:bg-mint hover:text-brand flex size-8 items-center justify-center rounded transition-colors"
                     >
                       <X className="size-3.5" />
                     </button>

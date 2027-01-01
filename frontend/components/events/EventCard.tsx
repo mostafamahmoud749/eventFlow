@@ -33,7 +33,7 @@ export default function EventCard({ event }: EventCardProps) {
       <div className="p-5">
         <CategoryBadge category={event.category} />
         <h3 className="mt-3 mb-3 text-xl">
-          <Link href={href} className="hover:text-brand">
+          <Link href={href} className="hover:text-brand transition-colors">
             {event.title}
           </Link>
         </h3>

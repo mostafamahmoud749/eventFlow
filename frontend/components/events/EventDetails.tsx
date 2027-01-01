@@ -54,8 +54,7 @@ function EventDetailsSkeleton() {
         <div className="border-line space-y-4 rounded-xl border bg-white p-6">
           <div className="bg-line/50 h-6 w-32 animate-pulse rounded-full" />
           <div className="bg-line/60 h-7 w-48 animate-pulse rounded" />
-          <div className="bg-line/40 h-14 animate-pulse rounded-lg" />
-          <div className="bg-line/40 h-14 animate-pulse rounded-lg" />
+          <div className="bg-line/40 h-5 w-36 animate-pulse rounded" />
           <div className="bg-line/60 h-12 animate-pulse rounded-lg" />
         </div>
       </div>
@@ -69,7 +68,6 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
   const eventIdOrSlug = propId || (rawRouteId ? decodeURIComponent(rawRouteId) : '');
 
   const [event, setEvent] = useState<Event | null>(null);
-  const [selectedTier, setSelectedTier] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +89,6 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
       .then((data) => {
         if (!cancelled) {
           setEvent(data);
-          setSelectedTier(data.ticketClasses[0]?.name ?? 'Standard');
         }
       })
       .catch((err: unknown) => {
@@ -158,7 +155,7 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
   }
 
   const coverImage = getEventCoverImage(event);
-  const seatsHref = `${getPublicEventHref(event, '/seats')}${selectedTier ? `?tier=${encodeURIComponent(selectedTier)}` : ''}`;
+  const seatsHref = getPublicEventHref(event, '/seats');
   const timeline = [
     ...(event.doorsAt
       ? [
@@ -194,7 +191,7 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
         aria-label="Breadcrumb"
         className="text-muted mb-6 flex flex-wrap items-center gap-2 text-xs"
       >
-        <Link href="/events" className="hover:text-brand">
+        <Link href="/events" className="hover:text-brand transition-colors">
           Explore events
         </Link>
         {event.category && (
@@ -202,7 +199,7 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
             <ChevronRight className="size-3" />
             <Link
               href={`/events?category=${encodeURIComponent(event.category.slug)}`}
-              className="hover:text-brand"
+              className="hover:text-brand transition-colors"
             >
               {event.category.name}
             </Link>
@@ -312,9 +309,10 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
               </div>
               <Link
                 href={`/events?search=${encodeURIComponent(event.organizer.name)}`}
-                className="text-brand ml-auto text-sm font-semibold"
+                className="group text-brand hover:text-brand-hover ml-auto inline-flex items-center gap-1 text-sm font-semibold transition-colors"
               >
-                More events <ArrowRight className="ml-1 inline size-4" />
+                More events{' '}
+                <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
               </Link>
             </div>
           </section>
@@ -329,32 +327,10 @@ export default function EventDetails({ id: propId }: EventDetailsProps) {
           <p className="text-muted mb-6 text-sm">
             A great experience. A seat with your name on it.
           </p>
-          {event.ticketClasses.length > 0 ? (
-            <fieldset>
-              <legend className="sr-only">Ticket category</legend>
-              {event.ticketClasses.map((tc) => (
-                <label
-                  key={tc.id}
-                  className={`mb-3 flex cursor-pointer items-center gap-3 rounded-lg border p-4 text-sm ${selectedTier === tc.name ? 'border-brand bg-mint/40' : 'border-line'}`}
-                >
-                  <input
-                    type="radio"
-                    name="tier"
-                    value={tc.name}
-                    checked={selectedTier === tc.name}
-                    onChange={() => setSelectedTier(tc.name)}
-                  />
-                  <span className="font-medium">{tc.name}</span>
-                  <strong className="ml-auto">{formatPrice(tc.price)}</strong>
-                </label>
-              ))}
-            </fieldset>
-          ) : (
-            <p className="text-muted mb-4 text-sm">
-              Starting from <strong className="text-ink">{formatPrice(event.minPrice)}</strong>
-            </p>
-          )}
-          <Link href={seatsHref} className="primary-link mt-3 w-full">
+          <p className="text-muted mb-5 text-sm">
+            Starting from <strong className="text-ink">{formatPrice(event.minPrice)}</strong>
+          </p>
+          <Link href={seatsHref} className="primary-link w-full">
             Select seats <ArrowRight className="size-4" />
           </Link>
           <p className="text-muted mt-4 text-center text-xs">

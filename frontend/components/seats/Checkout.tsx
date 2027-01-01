@@ -333,7 +333,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
         <Link
           href={getPublicEventHref(event, '/seats')}
-          className="text-muted hover:text-brand inline-flex items-center gap-2 text-sm"
+          className="text-muted hover:text-brand inline-flex items-center gap-2 text-sm transition-colors"
         >
           <ArrowLeft className="size-4" />
           Back to seats
@@ -424,14 +424,7 @@ export default function Checkout({ id: propId }: CheckoutProps) {
             {!stripePromise ? (
               <div className="text-amber flex gap-3 rounded-lg bg-amber-50 p-4 text-sm leading-6">
                 <Info className="mt-1 size-5 shrink-0" />
-                <p>
-                  Stripe publishable key is missing. Add{' '}
-                  <code className="font-mono text-xs">
-                    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=&quot;pk_test_...&quot;
-                  </code>{' '}
-                  to <code className="font-mono text-xs">frontend/.env.local</code> and restart the
-                  frontend dev server.
-                </p>
+                <p>Online payments are currently unavailable. Please try again later.</p>
               </div>
             ) : !paymentSession ? (
               <div className="bg-mint text-brand flex gap-3 rounded-lg p-4 text-sm leading-6">

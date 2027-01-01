@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -109,8 +109,6 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
   const eventIdOrSlug = propId || (rawRouteId ? decodeURIComponent(rawRouteId) : '');
 
   const router = useRouter();
-  const params = useSearchParams();
-  const preferredTier = params.get('tier');
   const { isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [event, setEvent] = useState<Event | null>(null);
@@ -343,8 +341,7 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
     if (!event || !selected.length || creatingHold || authLoading) return;
 
     if (!isAuthenticated) {
-      const query = preferredTier ? `?tier=${encodeURIComponent(preferredTier)}` : '';
-      const nextUrl = `${getPublicEventHref(event, '/seats')}${query}`;
+      const nextUrl = getPublicEventHref(event, '/seats');
       router.push(`/login?next=${encodeURIComponent(nextUrl)}`);
       return;
     }
@@ -432,7 +429,7 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
       <div className="border-line mb-7 flex flex-wrap items-center justify-between gap-4 border-b pb-6">
         <Link
           href={getPublicEventHref(event)}
-          className="text-muted hover:text-brand flex items-center gap-2 text-sm"
+          className="text-muted hover:text-brand flex items-center gap-2 text-sm transition-colors"
         >
           <ArrowLeft className="size-4" />
           Event details
@@ -454,11 +451,6 @@ export default function SeatSelection({ id: propId }: SeatSelectionProps) {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl sm:text-4xl">A great night. Your favorite seats.</h1>
-          {preferredTier && (
-            <p className="text-brand mt-3 text-sm">
-              Looking for {preferredTier}? Choose a seat in the {preferredTier} section below.
-            </p>
-          )}
           <div className="text-muted mt-4 mb-8 flex flex-wrap items-center gap-3 text-sm">
             <span className="text-ink font-semibold">{event.title}</span>
             <span className="hidden sm:inline">·</span>

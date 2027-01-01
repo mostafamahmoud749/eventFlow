@@ -2,11 +2,12 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { CalendarDays, ChevronDown, Download, MapPin, Ticket } from 'lucide-react';
 import type { Booking, HoldStatus, TicketStatus } from '@/types';
 import Button from '@/components/common/Button';
 import QrCodeSvg from '@/components/common/QrCodeSvg';
-import { getEventCoverImage } from '@/lib/events';
+import { getEventCoverImage, getPublicEventHref } from '@/lib/events';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import { downloadTicketPassPng } from '@/lib/ticket-pass';
 
@@ -31,6 +32,7 @@ const TICKET_STATUS_BADGE: Record<TicketStatus, string> = {
 export default function TicketCard({ booking, expanded = false }: TicketCardProps) {
   const [open, setOpen] = useState(expanded);
   const { event } = booking;
+  const eventHref = getPublicEventHref(event);
   const badge = STATUS_BADGE[booking.status];
   const shortRef = booking.id.slice(0, 8).toUpperCase();
   const venueLabel = event.venue
@@ -77,15 +79,19 @@ export default function TicketCard({ booking, expanded = false }: TicketCardProp
       className="border-line scroll-mt-6 overflow-hidden rounded-xl border bg-white p-5 sm:p-6"
     >
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-        <div className="relative h-40 overflow-hidden rounded-lg sm:h-28 sm:w-40 sm:shrink-0">
+        <Link
+          href={eventHref}
+          aria-label={`View ${event.title}`}
+          className="group relative block h-40 overflow-hidden rounded-lg sm:h-28 sm:w-40 sm:shrink-0"
+        >
           <Image
             src={getEventCoverImage(event)}
             alt=""
             fill
             sizes="400px"
-            className="object-cover"
+            className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
-        </div>
+        </Link>
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.className}`}>
@@ -93,7 +99,11 @@ export default function TicketCard({ booking, expanded = false }: TicketCardProp
             </span>
             <span className="text-muted font-mono text-xs">#{shortRef}</span>
           </div>
-          <h2 className="mt-1.5 mb-3 text-xl">{event.title}</h2>
+          <h2 className="mt-1.5 mb-3 text-xl">
+            <Link href={eventHref} className="hover:text-brand transition-colors">
+              {event.title}
+            </Link>
+          </h2>
           <p className="text-muted mb-2 flex items-center gap-2 text-xs">
             <CalendarDays className="size-3.5 shrink-0" />
             {formatDate(event.startsAt, true)} · {formatTime(event.startsAt)}
@@ -170,7 +180,7 @@ export default function TicketCard({ booking, expanded = false }: TicketCardProp
                           type="button"
                           onClick={() => downloadTicketPassPng(booking, ticket)}
                           aria-label={`Download ticket for seat ${ticket.seatLabel}`}
-                          className="border-line text-muted hover:text-brand inline-flex items-center gap-1 rounded border bg-white px-2 py-1 text-[11px] font-medium"
+                          className="border-line text-muted hover:border-brand hover:text-brand inline-flex items-center gap-1 rounded border bg-white px-2 py-1 text-[11px] font-medium transition-colors"
                         >
                           <Download className="size-3" />
                           PNG

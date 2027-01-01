@@ -29,14 +29,14 @@ export default function Seat({
   const isVip = seat.tier.trim().toLowerCase() === 'vip';
 
   const statusClasses = selected
-    ? 'border-brand bg-brand text-white shadow-sm'
+    ? 'border-brand bg-brand text-white shadow-sm enabled:hover:bg-brand-hover'
     : seat.status === 'BOOKED'
       ? 'border-line bg-line text-muted'
       : seat.status === 'HELD'
         ? 'border-amber/40 text-amber bg-amber-50'
         : isVip
-          ? 'border-coral/45 text-ink hover:bg-coral/15 bg-white'
-          : 'border-brand/30 text-ink hover:bg-mint bg-white';
+          ? 'border-coral/45 text-ink enabled:hover:bg-coral/15 bg-white'
+          : 'border-brand/30 text-ink enabled:hover:bg-mint bg-white';
 
   return (
     <button
