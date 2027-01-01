@@ -125,7 +125,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         <div className="flex h-12 items-center justify-between">
           <Logo />
           <button
-            className="lg:hidden"
+            className="text-muted hover:bg-mint hover:text-brand flex size-9 items-center justify-center rounded-lg transition-colors lg:hidden"
             aria-label="Close organizer menu"
             onClick={() => setOpen(false)}
           >
@@ -156,7 +156,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
               href={href}
               onClick={() => setOpen(false)}
               aria-current={active?.href === href ? 'page' : undefined}
-              className={`flex min-h-12 items-center gap-3 rounded-lg px-3 py-3 text-sm ${active?.href === href ? 'bg-mint text-brand font-semibold' : 'text-muted hover:bg-canvas'}`}
+              className={`flex min-h-12 items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors ${active?.href === href ? 'bg-mint text-brand font-semibold' : 'text-muted hover:bg-mint/60 hover:text-brand'}`}
             >
               <Icon className="size-5 shrink-0" />
               {label}
@@ -166,20 +166,25 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         <div className="mt-auto pt-10">
           <Link
             href="/"
-            className="text-muted hover:text-brand mb-5 flex items-center gap-2 text-sm"
+            className="text-muted hover:text-brand mb-5 flex items-center gap-2 text-sm transition-colors"
           >
             <ArrowLeft className="size-4" />
             Back to exploring
           </Link>
-          <Link href="/profile" className="border-line flex items-center gap-3 border-t pt-5">
-            <span className="bg-mint text-brand flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
-              {initials || 'OR'}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold">{displayName}</p>
-              <p className="text-muted mt-1 truncate text-[11px]">{user?.email}</p>
-            </div>
-          </Link>
+          <div className="border-line border-t pt-3">
+            <Link
+              href="/profile"
+              className="group hover:bg-mint/60 hover:text-brand -mx-2 flex items-center gap-3 rounded-lg p-2 transition-colors"
+            >
+              <span className="bg-mint text-brand flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
+                {initials || 'OR'}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold">{displayName}</p>
+                <p className="text-muted mt-1 truncate text-[11px]">{user?.email}</p>
+              </div>
+            </Link>
+          </div>
         </div>
       </aside>
       <header className="border-line flex h-20 items-center justify-between gap-4 border-b bg-white px-5 lg:px-10">
@@ -187,7 +192,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           <button
             aria-label="Open organizer menu"
             onClick={() => setOpen(true)}
-            className="border-line flex size-11 items-center justify-center rounded-lg border lg:hidden"
+            className="border-line hover:border-brand hover:text-brand flex size-11 items-center justify-center rounded-lg border bg-white transition-colors lg:hidden"
           >
             <Menu className="size-5" />
           </button>

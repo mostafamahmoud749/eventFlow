@@ -144,7 +144,7 @@ export default function Overview() {
           {actionMessage.eventId && (
             <Link
               href={`/dashboard/events/new?edit=${encodeURIComponent(actionMessage.eventId)}`}
-              className="font-semibold underline underline-offset-4"
+              className="font-semibold underline underline-offset-4 transition-opacity hover:opacity-80"
             >
               Edit draft
             </Link>
@@ -156,9 +156,10 @@ export default function Overview() {
         <h2 className="text-xl">Your recent events</h2>
         <Link
           href="/dashboard/events"
-          className="text-brand flex items-center gap-2 text-sm font-semibold"
+          className="group text-brand hover:text-brand-hover flex items-center gap-2 text-sm font-semibold transition-colors"
         >
-          All events <ArrowRight className="size-4" />
+          All events{' '}
+          <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
         </Link>
       </div>
 
@@ -222,9 +223,10 @@ export default function Overview() {
         </p>
         <Link
           href="/dashboard/events/new"
-          className="text-brand mt-5 inline-flex items-center gap-2 text-sm font-semibold"
+          className="group text-brand hover:text-brand-hover mt-5 inline-flex items-center gap-2 text-sm font-semibold transition-colors"
         >
-          Create something great <ArrowRight className="size-4" />
+          Create something great{' '}
+          <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
         </Link>
       </div>
     </>

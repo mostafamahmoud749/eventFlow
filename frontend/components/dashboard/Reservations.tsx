@@ -64,14 +64,14 @@ export default function Reservations({ eventId }: ReservationsProps) {
         </>
       )}
 
-      <label className="border-line mb-6 flex max-w-md items-center gap-2 rounded-lg border bg-white px-3">
+      <label className="border-line not-focus-within:hover:border-brand/60 focus-within:border-brand focus-within:ring-brand/15 mb-6 flex max-w-md items-center gap-2 rounded-lg border bg-white px-3 transition-colors focus-within:ring-2">
         <Search className="text-muted size-4" />
         <input
           aria-label="Search reservations"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search name, email, or booking reference"
-          className="min-h-11 w-full bg-transparent text-sm outline-none"
+          className="min-h-11 w-full bg-transparent text-sm outline-none focus-visible:outline-none"
         />
       </label>
 

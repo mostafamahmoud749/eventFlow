@@ -305,7 +305,7 @@ export default function CreateEventForm({ initialEvent }: CreateEventFormProps) 
         router.push('/dashboard/events');
         return;
       }
-      setSavedMessage(saved.status === 'PUBLISHED' ? 'Changes saved.' : 'Draft saved to backend.');
+      setSavedMessage(saved.status === 'PUBLISHED' ? 'Changes saved.' : 'Draft saved.');
     } catch (err: unknown) {
       applyApiError(err);
     } finally {
@@ -401,10 +401,10 @@ export default function CreateEventForm({ initialEvent }: CreateEventFormProps) 
                 setStep(index);
                 setSubmitError(null);
               }}
-              className={`flex items-center gap-2 text-xs font-medium sm:gap-3 sm:text-sm ${index <= step ? 'text-brand' : 'text-muted'}`}
+              className={`group flex items-center gap-2 rounded-lg px-2 py-1 text-xs font-medium transition-colors sm:gap-3 sm:text-sm ${index <= step ? 'text-brand hover:text-brand-hover' : 'text-muted hover:text-brand'}`}
             >
               <span
-                className={`flex size-8 shrink-0 items-center justify-center rounded-full ${index <= step ? 'bg-brand text-white' : 'border-line bg-canvas border'}`}
+                className={`flex size-8 shrink-0 items-center justify-center rounded-full transition-colors ${index <= step ? 'bg-brand group-hover:bg-brand-hover text-white' : 'border-line bg-canvas group-hover:border-brand border'}`}
               >
                 {index < step ? <Check className="size-4" /> : index + 1}
               </span>
@@ -509,8 +509,7 @@ export default function CreateEventForm({ initialEvent }: CreateEventFormProps) 
               </span>
             </div>
             <p className="text-muted mt-5 text-xs leading-5">
-              This preview updates live. Saving persists your event and generates its seat grid on
-              the backend.
+              This preview updates live as you fill in your event details.
             </p>
           </aside>
         </div>

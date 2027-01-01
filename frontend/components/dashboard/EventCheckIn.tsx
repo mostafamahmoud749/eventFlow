@@ -405,7 +405,7 @@ export default function EventCheckIn({ event }: EventCheckInProps) {
         </div>
 
         <form onSubmit={handleFormSubmit} className="flex flex-col gap-3 sm:flex-row">
-          <label className="border-line flex flex-1 items-center gap-2 rounded-lg border bg-white px-3">
+          <label className="border-line not-focus-within:hover:border-brand/60 focus-within:border-brand focus-within:ring-brand/15 flex flex-1 items-center gap-2 rounded-lg border bg-white px-3 transition-colors focus-within:ring-2">
             <QrCode className="text-muted size-4 shrink-0" />
             <input
               aria-label="Ticket QR code"
@@ -415,7 +415,7 @@ export default function EventCheckIn({ event }: EventCheckInProps) {
                 pendingKeyRef.current = null;
               }}
               placeholder="Paste or scan ticket QR code (ef1...)"
-              className="min-h-11 w-full bg-transparent font-mono text-sm outline-none"
+              className="min-h-11 w-full bg-transparent font-mono text-sm outline-none focus-visible:outline-none"
             />
           </label>
           <Button type="submit" disabled={submitting || !qrInput.trim()}>

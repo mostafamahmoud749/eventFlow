@@ -32,21 +32,32 @@ export default function EventList({ events, onPublish, publishingId }: EventList
       {events.map((event) => {
         const badge = STATUS_BADGE[event.status];
         const isPublishing = publishingId === event.id;
+        const manageHref = `/dashboard/events/manage?id=${encodeURIComponent(event.id)}`;
         return (
           <article
             key={event.id}
             className="border-line grid items-center gap-4 border-b p-5 last:border-b-0 md:grid-cols-[1fr_auto] xl:grid-cols-[2fr_1fr_1fr_1fr_180px]"
           >
             <div className="flex min-w-0 items-center gap-3">
-              <Image
-                src={getEventCoverImage(event)}
-                alt=""
-                width={64}
-                height={64}
-                className="size-16 shrink-0 rounded-lg object-cover"
-              />
+              <Link
+                href={manageHref}
+                aria-label={`Manage ${event.title}`}
+                className="group relative block size-16 shrink-0 overflow-hidden rounded-lg"
+              >
+                <Image
+                  src={getEventCoverImage(event)}
+                  alt=""
+                  width={64}
+                  height={64}
+                  className="size-16 object-cover transition-transform duration-500 group-hover:scale-105"
+                />
+              </Link>
               <div className="min-w-0">
-                <h3 className="truncate text-sm leading-5 font-semibold">{event.title}</h3>
+                <h3 className="truncate text-sm leading-5 font-semibold">
+                  <Link href={manageHref} className="hover:text-brand transition-colors">
+                    {event.title}
+                  </Link>
+                </h3>
                 <p className="text-muted mt-2 flex items-center gap-1 text-xs">
                   <MapPin className="size-3 shrink-0" />
                   <span className="truncate">{event.venue?.name || 'Venue to be added'}</span>
@@ -69,15 +80,15 @@ export default function EventList({ events, onPublish, publishingId }: EventList
                   type="button"
                   disabled={isPublishing}
                   onClick={() => onPublish(event)}
-                  className="bg-brand hover:bg-brand-hover inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition disabled:opacity-50"
+                  className="bg-brand enabled:hover:bg-brand-hover inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-colors disabled:opacity-50"
                 >
                   <Send className="size-3.5" />
                   {isPublishing ? 'Publishing…' : 'Publish'}
                 </button>
               )}
               <Link
-                href={`/dashboard/events/manage?id=${encodeURIComponent(event.id)}`}
-                className="border-line hover:border-brand hover:text-brand inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border px-3 text-xs font-semibold"
+                href={manageHref}
+                className="border-line hover:border-brand hover:text-brand inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors"
               >
                 Manage <ArrowUpRight className="size-3.5" />
               </Link>

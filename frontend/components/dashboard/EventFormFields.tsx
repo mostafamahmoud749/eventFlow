@@ -2,6 +2,7 @@ import Image from 'next/image';
 import type { Dispatch, SetStateAction } from 'react';
 import { CheckCircle2, Info, Users } from 'lucide-react';
 import Input from '@/components/common/Input';
+import Select from '@/components/common/Select';
 import type { Category, Venue } from '@/types';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 
@@ -83,25 +84,25 @@ export default function EventFormFields({
           <label htmlFor="categoryId" className="mb-2 block text-sm font-medium">
             Category
           </label>
-          <select
+          <Select
             id="categoryId"
             name="categoryId"
-            className="field"
             disabled={catalogLoading}
             value={form.categoryId}
-            aria-invalid={!!errors.categoryId}
-            aria-describedby={errors.categoryId ? 'categoryId-error' : undefined}
-            onChange={(e) => updateField('categoryId', e.target.value)}
-          >
-            <option value="">
-              {catalogLoading ? 'Loading categories…' : 'Select a category (optional)'}
-            </option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </select>
+            ariaInvalid={!!errors.categoryId}
+            ariaDescribedBy={errors.categoryId ? 'categoryId-error' : undefined}
+            onChange={(value) => updateField('categoryId', value)}
+            options={[
+              {
+                value: '',
+                label: catalogLoading ? 'Loading categories…' : 'Select a category (optional)',
+              },
+              ...categories.map((category) => ({
+                value: category.id,
+                label: category.name,
+              })),
+            ]}
+          />
           {errors.categoryId && (
             <p id="categoryId-error" role="alert" className="text-danger mt-1 text-sm">
               {errors.categoryId}
@@ -154,16 +155,16 @@ export default function EventFormFields({
                         : 'border-line hover:border-brand'
                     }`}
                   >
-                    <div className="relative h-14 w-full">
+                    <div className="relative h-14 w-full overflow-hidden">
                       <Image
                         src={preset.url}
                         alt={preset.label}
                         fill
                         sizes="120px"
-                        className="object-cover"
+                        className="object-cover transition-transform duration-300 group-hover:scale-105"
                       />
                     </div>
-                    <span className="block truncate bg-white px-1.5 py-1 text-center text-[11px] font-medium">
+                    <span className="group-hover:text-brand block truncate bg-white px-1.5 py-1 text-center text-[11px] font-medium transition-colors">
                       {preset.label}
                     </span>
                   </button>
@@ -223,26 +224,25 @@ export default function EventFormFields({
           <label htmlFor="venueId" className="mb-2 block text-sm font-medium">
             Venue
           </label>
-          <select
+          <Select
             id="venueId"
             name="venueId"
-            className="field"
             disabled={catalogLoading}
             value={form.venueId}
-            aria-invalid={!!errors.venueId}
-            aria-describedby={errors.venueId ? 'venueId-error' : undefined}
-            onChange={(e) => updateField('venueId', e.target.value)}
-          >
-            <option value="">
-              {catalogLoading ? 'Loading venues…' : 'Select a venue (required to publish)'}
-            </option>
-            {venues.map((venue) => (
-              <option key={venue.id} value={venue.id}>
-                {venue.name}
-                {venue.area ? ` — ${venue.area}, ${venue.city}` : ` — ${venue.city}`}
-              </option>
-            ))}
-          </select>
+            ariaInvalid={!!errors.venueId}
+            ariaDescribedBy={errors.venueId ? 'venueId-error' : undefined}
+            onChange={(value) => updateField('venueId', value)}
+            options={[
+              {
+                value: '',
+                label: catalogLoading ? 'Loading venues…' : 'Select a venue (required to publish)',
+              },
+              ...venues.map((venue) => ({
+                value: venue.id,
+                label: `${venue.name}${venue.area ? ` — ${venue.area}, ${venue.city}` : ` — ${venue.city}`}`,
+              })),
+            ]}
+          />
           {errors.venueId && (
             <p id="venueId-error" role="alert" className="text-danger mt-1 text-sm">
               {errors.venueId}
@@ -273,7 +273,7 @@ export default function EventFormFields({
           <h2 className="text-2xl">A seat for everyone.</h2>
           <p className="text-muted mt-3 text-sm leading-6">
             A theatre layout with a center aisle. Rows A and B are VIP; all remaining rows are
-            Standard. The backend automatically generates the seat grid from these dimensions.
+            Standard. Your venue seat grid is automatically generated from these dimensions.
           </p>
         </div>
         {seatingLocked && (
@@ -399,8 +399,8 @@ export default function EventFormFields({
     <div>
       <h2 className="mb-3 text-2xl">Ready for your big moment?</h2>
       <p className="text-muted mb-6 text-sm leading-6">
-        Review your event details below. Saving creates or updates your event on the backend, and
-        publishing makes it live to attendees immediately.
+        Review your event details below. Saving keeps your progress as a draft, and publishing
+        makes it live to attendees immediately.
       </p>
       <div className="relative mb-5 h-52 overflow-hidden rounded-xl">
         <Image

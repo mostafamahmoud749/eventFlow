@@ -145,7 +145,7 @@ export default function MyEvents() {
           {actionError.eventId && (
             <Link
               href={`/dashboard/events/new?edit=${encodeURIComponent(actionError.eventId)}`}
-              className="font-semibold underline underline-offset-4"
+              className="font-semibold underline underline-offset-4 transition-opacity hover:opacity-80"
             >
               Edit draft
             </Link>
@@ -163,21 +163,21 @@ export default function MyEvents() {
               setTab(item.value);
               setActionError(null);
             }}
-            className={`min-h-11 rounded-lg border px-5 text-sm font-medium ${tab === item.value ? 'border-brand bg-mint text-brand' : 'border-line text-muted bg-white'}`}
+            className={`min-h-11 rounded-lg border px-5 text-sm font-medium transition-colors ${tab === item.value ? 'border-brand bg-mint text-brand' : 'border-line text-muted hover:border-brand hover:text-brand bg-white'}`}
           >
             {item.label}
           </button>
         ))}
       </div>
 
-      <label className="border-line mb-6 flex max-w-md items-center gap-2 rounded-lg border bg-white px-3">
+      <label className="border-line not-focus-within:hover:border-brand/60 focus-within:border-brand focus-within:ring-brand/15 mb-6 flex max-w-md items-center gap-2 rounded-lg border bg-white px-3 transition-colors focus-within:ring-2">
         <Search className="text-muted size-4" />
         <input
           aria-label="Search your events"
           placeholder="Search your events…"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
-          className="min-h-11 w-full bg-transparent text-sm outline-none"
+          className="min-h-11 w-full bg-transparent text-sm outline-none focus-visible:outline-none"
         />
       </label>
 

@@ -258,7 +258,7 @@ export default function ManageEvent() {
     <>
       <Link
         href="/dashboard/events"
-        className="text-muted hover:text-brand mb-6 inline-flex items-center gap-2 text-sm"
+        className="text-muted hover:text-brand mb-6 inline-flex items-center gap-2 text-sm transition-colors"
       >
         <ArrowLeft className="size-4" />
         My events
@@ -297,15 +297,45 @@ export default function ManageEvent() {
       )}
 
       <div className="border-line flex flex-col gap-5 rounded-xl border bg-white p-5 md:flex-row md:items-center">
-        <div className="relative h-44 overflow-hidden rounded-lg md:h-32 md:w-44 md:shrink-0">
-          <Image
-            src={getEventCoverImage(event)}
-            alt=""
-            fill
-            sizes="400px"
-            className="object-cover"
-          />
-        </div>
+        {event.status === 'PUBLISHED' ? (
+          <Link
+            href={getPublicEventHref(event)}
+            aria-label={`View ${event.title}`}
+            className="group relative block h-44 overflow-hidden rounded-lg md:h-32 md:w-44 md:shrink-0"
+          >
+            <Image
+              src={getEventCoverImage(event)}
+              alt=""
+              fill
+              sizes="400px"
+              className="object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          </Link>
+        ) : event.status === 'DRAFT' ? (
+          <Link
+            href={`/dashboard/events/new?edit=${encodeURIComponent(event.id)}`}
+            aria-label={`Edit ${event.title}`}
+            className="group relative block h-44 overflow-hidden rounded-lg md:h-32 md:w-44 md:shrink-0"
+          >
+            <Image
+              src={getEventCoverImage(event)}
+              alt=""
+              fill
+              sizes="400px"
+              className="object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          </Link>
+        ) : (
+          <div className="relative h-44 overflow-hidden rounded-lg md:h-32 md:w-44 md:shrink-0">
+            <Image
+              src={getEventCoverImage(event)}
+              alt=""
+              fill
+              sizes="400px"
+              className="object-cover"
+            />
+          </div>
+        )}
         <div className="flex-1">
           <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>
             {badge.label}
@@ -354,7 +384,7 @@ export default function ManageEvent() {
             type="button"
             aria-current={tab === item ? 'page' : undefined}
             onClick={() => changeTab(item)}
-            className={`min-h-12 shrink-0 border-b-2 px-5 text-sm font-semibold ${tab === item ? 'border-brand text-brand' : 'text-muted hover:text-brand border-transparent'}`}
+            className={`min-h-12 shrink-0 border-b-2 px-5 text-sm font-semibold transition-colors ${tab === item ? 'border-brand text-brand' : 'text-muted hover:text-brand border-transparent'}`}
           >
             {item}
           </button>
@@ -423,7 +453,7 @@ export default function ManageEvent() {
           {event.status === 'PUBLISHED' ? (
             <>
               <p className="text-muted mb-5 text-sm">
-                Read-only live availability preview from the backend seat map.
+                Live read-only preview of your event’s seat availability.
               </p>
               {loadingSeats ? (
                 <div
@@ -468,7 +498,7 @@ export default function ManageEvent() {
               </h2>
               <p className="text-muted mx-auto mt-2 max-w-md text-sm leading-6">
                 {event.status === 'DRAFT'
-                  ? `Your ${event.rows} × ${event.columns} layout (${seatSummary.total} seats) is generated in the database. Publish this event to view the live interactive seat map.`
+                  ? `Your ${event.rows} × ${event.columns} layout (${seatSummary.total} seats) is ready. Publish this event to view the live interactive seat map.`
                   : 'This event has been cancelled, so its public seat map is closed.'}
               </p>
               {event.status === 'DRAFT' && (
@@ -527,10 +557,9 @@ export default function ManageEvent() {
             )}
             {event.status === 'DRAFT' && (
               <Button
-                variant="secondary"
+                variant="danger"
                 disabled={submittingAction !== null}
                 onClick={handleDelete}
-                className="border-danger/40 text-danger hover:bg-danger/5"
               >
                 <Trash2 className="size-4" />
                 {submittingAction === 'delete' ? 'Deleting…' : 'Delete draft'}
@@ -538,10 +567,9 @@ export default function ManageEvent() {
             )}
             {event.status === 'PUBLISHED' && (
               <Button
-                variant="secondary"
+                variant="danger"
                 disabled={submittingAction !== null}
                 onClick={handleCancel}
-                className="border-danger/40 text-danger hover:bg-danger/5"
               >
                 <Ban className="size-4" />
                 {submittingAction === 'cancel' ? 'Cancelling…' : 'Cancel event'}
